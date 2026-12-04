@@ -3,7 +3,10 @@ import "./motor.js";
 const Motor = window.Motor;
 
 export const ID = "di.bestiario";
-export const META = ID + "/metadata"; // o que fica guardado em cada token: { ser, barras: {id: valor}, estados: [] }
+export const META = ID + "/metadata"; // o que fica guardado em cada token: { ser, barras: {id: valor}, estados: [], quadrados }
+export const SOLTO = ID + "/solto"; // o mestre desligou este token: não ligar sozinho de novo
+// Nome dos tokens enviados pela extensão: "B04-1" ou "B04-1 · Umbrafavo · Comum". O token que chega com esse nome se liga sozinho.
+export const NOME_TOKEN = /^([A-Z]\d{2})-\d+(?: ·|$)/;
 export const CANAL = ID + "/mesa"; // rolagens que o mestre mostra para a mesa
 export const K = {
   dados: ID + "/dados", // o bestiário importado (só no navegador do mestre)
@@ -11,6 +14,7 @@ export const K = {
   mesa: ID + "/recebidas", // as rolagens que a mesa recebeu
   abrir: ID + "/abrir", // o menu do token pediu para abrir o painel na aba Seleção
   aba: ID + "/aba",
+  tokNome: ID + "/token-com-nome",
 };
 export const NOME_PERIGO = { 0: "Sem perigo", 1: "Moderado", 2: "Perigo", 3: "Mortal" };
 

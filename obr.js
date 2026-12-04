@@ -15,4 +15,5 @@ if (!OBR.isReady) {
     if (m.data && m.data.id === "OBR_READY") window.dispatchEvent(new MessageEvent("message", { data: m.data, origin: m.origin }));
   }
 }
+export const sdk = mod;
 export default OBR;

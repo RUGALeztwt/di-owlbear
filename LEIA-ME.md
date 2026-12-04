@@ -14,6 +14,18 @@ O painel abre no Owlbear com as fichas e as rolagens do Bestiário da Floresta d
   - Cada token guarda as próprias barras (Vida etc.) e os próprios estados. Três Umbrafavos têm três Vidas separadas.
 - **Só o mestre** vê o menu e as fichas. Os jogadores veem só as rolagens que você mostrar.
 
+## Tokens das criaturas
+
+Os tokens ficam na pasta `D.I 2027\OUTROS\OWLBEAR\Tokens do bestiário`. O nome de cada arquivo começa com o código do ser, por exemplo `B04-1 Umbrafavo - Comum.webp`.
+
+1. No painel, abra a aba **Seres** e clique em **Enviar tokens para o Owlbear**.
+2. Clique em **Escolher os tokens**, selecione os arquivos da pasta (Ctrl+A) e escolha a pasta da biblioteca onde eles vão ficar.
+
+Cada token chega no tamanho do ser. Quando você põe um deles na cena, ele já se liga à ficha.
+
+- **Trocar o tamanho de um token:** ponha `[2x2]` no fim do nome do arquivo antes de enviar. Os filhotes dos seres grandes já vêm com `[1x1]`.
+- **Nome nos tokens:** a opção "Pôr o nome do ser no nome do token" vem desligada. Assim o token se chama só `B04-1`, e o nome da espécie não vaza.
+
 ## Instalar (uma vez só)
 
 O Owlbear só instala extensões que estão num endereço da internet. O GitHub Pages hospeda de graça.

@@ -128,3 +128,10 @@ main .res-cab{padding-right:0}
 .res-total span{color:var(--sub);font-size:14px}
 body.jogador main{gap:8px}
 @media (prefers-reduced-motion:reduce){.enche{transition:none}}
+.marca{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+.marca input{margin-top:4px;width:18px;height:18px;accent-color:var(--ambar)}
+.marca span{display:flex;flex-direction:column;gap:2px}
+.marca small{color:var(--sub);font-size:13px}
+.envio{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--linha);background:var(--painel)}
+.envio p{margin:0}
+.envio .ok{color:#9FD88E;font-weight:600}

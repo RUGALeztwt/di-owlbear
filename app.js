@@ -1,6 +1,6 @@
 // Painel do Bestiário DI dentro do Owlbear Rodeo.
-import OBR from "./obr.js?v=2";
-import { META, CANAL, K, NOME_PERIGO, ler, grava, rnd, h, iconeDado, textoMesa, limpaImport, quadradosDoToken, escalaPara } from "./comum.js?v=2";
+import OBR, { sdk } from "./obr.js?v=3";
+import { META, SOLTO, CANAL, K, NOME_PERIGO, ler, grava, rnd, h, iconeDado, textoMesa, limpaImport, quadradosDoToken, escalaPara } from "./comum.js?v=3";
 
 const Motor = window.Motor;
 const $ = (id) => document.getElementById(id);
@@ -15,6 +15,7 @@ let aba = "seres", serAberto = null, importando = false;
 let busca = "", buscaLigar = "", trocando = false, ligandoVarios = false;
 let historico = ler(K.hist, []);
 let ultimo = null, livreExpr = "", livreErro = "", erroImport = "";
+let telaTokens = false, envio = null, tokNome = ler(K.tokNome, false);
 
 const norm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 const hora = () => new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
@@ -40,7 +41,7 @@ async function gravaMeta(ids, fazMeta, escalaN) {
     novos.set(id, m);
     trocaItem(id, (i) => {
       const md = Object.assign({}, i.metadata);
-      if (m) md[META] = m; else delete md[META];
+      if (m) { md[META] = m; delete md[SOLTO]; } else { delete md[META]; md[SOLTO] = true; }
       const e = escalaN ? escalaPara(i, escalaN(m)) : null;
       return Object.assign({}, i, { metadata: md }, e ? { scale: e } : {});
     });
@@ -50,7 +51,7 @@ async function gravaMeta(ids, fazMeta, escalaN) {
     await OBR.scene.items.updateItems((i) => novos.has(i.id), (lista) => {
       for (const it of lista) {
         const m = novos.get(it.id);
-        if (m) it.metadata[META] = m; else delete it.metadata[META];
+        if (m) { it.metadata[META] = m; delete it.metadata[SOLTO]; } else { delete it.metadata[META]; it.metadata[SOLTO] = true; }
         if (escalaN) { const e = escalaPara(it, escalaN(m)); if (e) { it.scale.x = e.x; it.scale.y = e.y; } }
       }
     });
@@ -63,19 +64,22 @@ function ligar(ids, serId) {
   if (!s) return;
   trocando = false; ligandoVarios = false; buscaLigar = "";
   aba = "selecao";
-  gravaMeta(ids, () => ({ ser: serId, barras: {}, estados: [] }), () => s.quadrados);
+  gravaMeta(ids, () => ({ ser: serId, barras: {}, estados: [], quadrados: s.quadrados }), () => s.quadrados);
 }
 function ajustar(ids) {
-  gravaMeta(ids, (m) => m, (m) => { const s = m && porId.get(m.ser); return s ? s.quadrados : 1; });
+  gravaMeta(ids, (m) => m, (m) => tamanhoDe(m));
 }
 function desligar(ids) { trocando = false; gravaMeta(ids, () => null); }
 function mudaToken(id, fn) {
   gravaMeta([id], (m) => {
     const novo = { ser: m.ser, barras: Object.assign({}, m.barras), estados: Array.isArray(m.estados) ? m.estados.slice() : [] };
+    if (m.quadrados) novo.quadrados = m.quadrados;
     fn(novo);
     return novo;
   });
 }
+// O tamanho certo deste token: o que ele guardou ao ser ligado (um filhote pode ser menor) ou o do ser.
+function tamanhoDe(m) { const s = m && porId.get(m.ser); return (m && m.quadrados) || (s ? s.quadrados : 1); }
 const valorBarra = (m, b) => (m && m.barras && Number.isFinite(m.barras[b.id]) ? m.barras[b.id] : b.max);
 
 // ---------- rolagens ----------
@@ -128,7 +132,7 @@ function acao(b) {
   const foco = emFoco();
   const f = foco && foco.s.ficha;
   switch (a) {
-    case "aba": aba = b.dataset.aba; grava(K.aba, aba); importando = false; render(); conteudo.scrollTop = 0; return;
+    case "aba": aba = b.dataset.aba; grava(K.aba, aba); importando = false; telaTokens = false; render(); conteudo.scrollTop = 0; return;
     case "abrir-ser": aba = "seres"; serAberto = id; importando = false; render(); conteudo.scrollTop = 0; return;
     case "voltar": serAberto = null; render(); return;
     case "importar": importando = true; erroImport = ""; aba = "seres"; render(); return;
@@ -157,6 +161,9 @@ function acao(b) {
     case "mostrar-ultimo": mostrar(ultimo); return;
     case "fechar-ultimo": ultimo = null; render(); return;
     case "limpar-hist": historico = []; ultimo = null; grava(K.hist, historico); render(); return;
+    case "tokens": telaTokens = true; envio = null; aba = "seres"; importando = false; render(); conteudo.scrollTop = 0; return;
+    case "tokens-volta": telaTokens = false; envio = null; render(); return;
+    case "tokens-escolher": { const i = $("arqTokens"); if (i) i.click(); return; }
   }
   if (!foco) return;
   const tok = foco.tok, m = tok && metaDe(tok);
@@ -248,13 +255,13 @@ function montaFicha(s, tok) {
   const f = s.ficha, m = tok ? metaDe(tok) : null;
   const out = [cabecalhoSer(s)];
   if (tok) {
-    const atual = quadradosDoToken(tok);
-    const certo = atual != null && Math.abs(atual - s.quadrados) < 0.05;
+    const atual = quadradosDoToken(tok), alvo = tamanhoDe(m);
+    const certo = atual != null && Math.abs(atual - alvo) < 0.05;
     const caixa = h("div", { class: "token-caixa" },
       h("p", { class: "token-nome" }, h("span", { text: "Token: " }), h("b", { text: nomeToken(tok) })),
-      atual != null && !certo ? h("p", { class: "token-aviso", text: "Está com " + (Math.round(atual * 10) / 10) + "×" + (Math.round(atual * 10) / 10) + " no grid; o ser ocupa " + ocupa(s.quadrados) + "." }) : null,
+      atual != null && !certo ? h("p", { class: "token-aviso", text: "Está com " + (Math.round(atual * 10) / 10) + "×" + (Math.round(atual * 10) / 10) + " no grid; este token ocupa " + ocupa(alvo) + "." }) : null,
       h("div", { class: "linha-bts" },
-        atual != null && !certo ? btn("Ajustar para " + s.quadrados + "×" + s.quadrados, "ajustar", { "data-id": tok.id }, "bt forte") : null,
+        atual != null && !certo ? btn("Ajustar para " + alvo + "×" + alvo, "ajustar", { "data-id": tok.id }, "bt forte") : null,
         f.barras.length || f.estados.length || (m && m.estados && m.estados.length) ? btn("Novo encontro", "novo-encontro", { title: "Enche as barras deste token e limpa os estados" }) : null,
         btn("Trocar ser", "trocar"),
         btn("Desligar", "desligar", { "data-id": tok.id })));
@@ -457,10 +464,84 @@ function telaImportar() {
   return out;
 }
 
+// ---------- enviar os tokens do bestiário para a biblioteca do Owlbear ----------
+// Arquivo: "B04-1 Umbrafavo - Comum.webp"; um "[1x1]" no fim troca o tamanho daquele token (ex.: filhote).
+const RX_ARQ = /^([A-Za-z]\d{2})-(\d+)(.*?)(?:\s*\[(\d+)x(\d+)\])?\.(webp|png|jpe?g|gif)$/i;
+function telaEnvioTokens() {
+  const out = [h("div", { class: "linha-bts" }, btn("← Todos os seres", "tokens-volta")), h("h2", { class: "tit", text: "Enviar tokens para o Owlbear" })];
+  out.push(h("ol", { class: "passos" },
+    h("li", { text: "Clique em “Escolher os tokens”." }),
+    h("li", { text: "Abra a pasta D.I 2027 › OUTROS › OWLBEAR › Tokens do bestiário, aperte Ctrl+A e clique em Abrir." }),
+    h("li", { text: "O Owlbear pergunta em que pasta da sua biblioteca guardar. Escolha uma (por exemplo, crie “Bestiário”)." })));
+  out.push(aviso("Cada token já chega no tamanho do ser (grande 3×3, colossal 6×6) e, ao ser posto na cena, já fica ligado à ficha.", "leve"));
+  const cx = h("input", { type: "checkbox", id: "tokNome" });
+  cx.checked = tokNome;
+  out.push(h("label", { class: "marca" }, cx, h("span", null, h("b", { text: "Pôr o nome do ser no nome do token" }),
+    h("small", { text: "Desligado, o token se chama só pelo código (B04-1). O nome de um token pode aparecer para os jogadores em algumas extensões, como as de iniciativa." }))));
+  const ocupado = envio && (envio.fase === "lendo" || envio.fase === "enviando");
+  out.push(h("input", { type: "file", id: "arqTokens", multiple: true, accept: ".webp,.png,.jpg,.jpeg,.gif,image/*", hidden: true }));
+  out.push(h("div", { class: "linha-bts" }, btn(ocupado ? "Enviando…" : "Escolher os tokens", "tokens-escolher", ocupado ? { disabled: true } : null, "bt forte")));
+  if (envio) {
+    const caixa = h("div", { class: "envio", role: "status" });
+    if (envio.fase === "lendo") caixa.append(h("p", { text: "Preparando " + envio.prontos + " de " + envio.total + "…" }));
+    if (envio.fase === "enviando") caixa.append(h("p", { text: "Escolha a pasta na janela do Owlbear. Os " + plural(envio.prontos, "token", "tokens") + " vão para a sua biblioteca de personagens." }));
+    if (envio.fase === "pronto") caixa.append(h("p", { class: "ok", text: plural(envio.prontos, "token entregue", "tokens entregues") + " ao Owlbear. Se a janela de pasta ainda estiver aberta, escolha a pasta; depois eles aparecem na biblioteca de personagens." }));
+    if (envio.fase === "erro") caixa.append(h("p", { class: "erro", text: envio.msg }));
+    if (envio.avisos.length) {
+      const ul = h("ul", { class: "linhas" });
+      for (const a of envio.avisos.slice(0, 20)) ul.append(h("li", { text: a }));
+      if (envio.avisos.length > 20) ul.append(h("li", { text: "e mais " + (envio.avisos.length - 20) + "." }));
+      caixa.append(h("p", { text: plural(envio.avisos.length, "arquivo ficou de fora:", "arquivos ficaram de fora:") }), ul);
+    }
+    out.push(caixa);
+  }
+  return out;
+}
+async function enviaTokens(lista) {
+  lista = [...lista];
+  if (!lista.length) return;
+  envio = { fase: "lendo", total: lista.length, prontos: 0, avisos: [] };
+  render();
+  const ups = [];
+  for (const f of lista) {
+    const m = f.name.match(RX_ARQ);
+    if (!m) { envio.avisos.push(f.name + ": o nome não começa com o código do ser (ex.: B04-1)"); continue; }
+    const id = m[1].toUpperCase(), v = m[2], meio = (m[3] || "").trim();
+    const s = porId.get(id);
+    const rotulo = meio.includes(" - ") ? meio.slice(meio.lastIndexOf(" - ") + 3).trim() : "";
+    let w = 0, ht = 0;
+    try { const bmp = await createImageBitmap(f); w = bmp.width; ht = bmp.height; if (bmp.close) bmp.close(); }
+    catch (e) { envio.avisos.push(f.name + ": não consegui abrir a imagem"); continue; }
+    const pedido = m[4] ? Number(m[4]) : 0;
+    const n = pedido >= 1 && pedido <= 50 ? pedido : s ? s.quadrados : 1;
+    if (!s) envio.avisos.push(f.name + ": " + id + " não está no bestiário importado (foi com " + n + "×" + n + ")");
+    const nome = id + "-" + v + (tokNome && s ? " · " + nomeSer(s) + (rotulo ? " · " + rotulo : "") : "");
+    const bytes = await f.arrayBuffer();
+    const arq = new File([bytes], f.name, { type: f.type || "image/webp" });
+    ups.push(sdk.buildImageUpload(arq).name(nome).dpi(Math.max(w, ht) / n).offset({ x: w / 2, y: ht / 2 }).build());
+    envio.prontos++;
+    if (envio.prontos % 10 === 0) render();
+  }
+  if (!ups.length) { envio.fase = "erro"; envio.msg = "Nenhum arquivo deu para enviar."; render(); return; }
+  envio.fase = "enviando";
+  render();
+  try {
+    await OBR.assets.uploadImages(ups, "CHARACTER");
+    envio.fase = "pronto";
+  } catch (e) {
+    const t = String((e && e.message) || e);
+    // O Owlbear espera você escolher a pasta; o kit desiste de esperar em 5 s, mas o envio continua.
+    if (/took longer than/.test(t)) envio.fase = "pronto";
+    else { envio.fase = "erro"; envio.msg = "O Owlbear recusou o envio: " + t; }
+  }
+  render();
+}
+
 function abaSeres() {
   if (importando || !dados) return telaImportar();
+  if (telaTokens) return telaEnvioTokens();
   if (serAberto && porId.has(serAberto)) return [h("div", { class: "linha-bts" }, btn("← Todos os seres", "voltar")), ...montaFicha(porId.get(serAberto), null)];
-  return [campoBusca("busca", busca, "Buscar"), listaSeres(busca, "abrir-ser")];
+  return [h("div", { class: "linha-bts" }, btn("Enviar tokens para o Owlbear", "tokens")), campoBusca("busca", busca, "Buscar"), listaSeres(busca, "abrir-ser")];
 }
 
 function montaEntrada(e, n) {
@@ -575,6 +656,10 @@ conteudo.addEventListener("keydown", (e) => {
     e.preventDefault();
     acao({ dataset: { acao: "barra-dano", id: e.target.dataset.valor } });
   }
+});
+conteudo.addEventListener("change", (e) => {
+  if (e.target.id === "arqTokens") { const fs = e.target.files; if (fs && fs.length) enviaTokens(fs); e.target.value = ""; }
+  if (e.target.id === "tokNome") { tokNome = e.target.checked; grava(K.tokNome, tokNome); }
 });
 conteudo.addEventListener("submit", (e) => {
   if (e.target.id !== "formLivre") return;
