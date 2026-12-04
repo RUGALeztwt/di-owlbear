@@ -1,6 +1,6 @@
 // Painel do Bestiário DI dentro do Owlbear Rodeo.
-import OBR from "./obr.js";
-import { META, CANAL, K, NOME_PERIGO, ler, grava, rnd, h, iconeDado, textoMesa, limpaImport, quadradosDoToken, escalaPara } from "./comum.js";
+import OBR from "./obr.js?v=2";
+import { META, CANAL, K, NOME_PERIGO, ler, grava, rnd, h, iconeDado, textoMesa, limpaImport, quadradosDoToken, escalaPara } from "./comum.js?v=2";
 
 const Motor = window.Motor;
 const $ = (id) => document.getElementById(id);

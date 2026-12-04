@@ -1,6 +1,6 @@
 // Roda escondido para todos na sala: cria o menu do token (só o mestre vê) e mostra para a mesa as rolagens que o mestre revela.
-import OBR from "./obr.js";
-import { ID, META, CANAL, K, ler, grava } from "./comum.js";
+import OBR from "./obr.js?v=2";
+import { ID, META, CANAL, K, ler, grava } from "./comum.js?v=2";
 
 const url = (arq) => new URL(arq, location.href).href;
 

@@ -1,5 +1,13 @@
 <!doctype html>
 <html lang="pt-BR">
-<head><meta charset="utf-8"><title>Bestiário DI · fundo</title></head>
-<body><script type="module" src="background.js"></script></body>
+<head><meta charset="utf-8">
+<script>
+// O Owlbear avisa "pronto" assim que a página carrega. O kit do Owlbear vem da internet e pode chegar depois desse aviso,
+// então guardamos as mensagens até ele chegar (o obr.js entrega de novo o aviso que ficou para trás).
+window.__obrFila = [];
+window.__obrGuarda = function (e) { window.__obrFila.push({ data: e.data, origin: e.origin }); };
+window.addEventListener("message", window.__obrGuarda);
+</script>
+<title>Bestiário DI · fundo</title></head>
+<body><script type="module" src="background.js?v=2"></script></body>
 </html>
