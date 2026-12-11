@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<script>
+// O Owlbear avisa "pronto" assim que a página carrega; o kit dele vem da internet e pode chegar depois.
+// Guardamos as mensagens até ele chegar (o obr.js entrega de novo o aviso que ficou para trás).
+window.__obrFila = [];
+window.__obrGuarda = function (e) { window.__obrFila.push({ data: e.data, origin: e.origin }); };
+window.addEventListener("message", window.__obrGuarda);
+</script>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Luz DI · ajustar luz</title>
+<link rel="stylesheet" href="estilo.css?v=1">
+</head>
+<body class="menu">
+<main id="conteudo"><p class="nota">Carregando…</p></main>
+<script type="module" src="menu.js?v=1"></script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<script>
+// O Owlbear avisa "pronto" assim que a página carrega; o kit dele vem da internet e pode chegar depois.
+window.__obrFila = [];
+window.__obrGuarda = function (e) { window.__obrFila.push({ data: e.data, origin: e.origin }); };
+window.addEventListener("message", window.__obrGuarda);
+</script>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Luz DI</title>
+<link rel="stylesheet" href="estilo.css?v=1">
+</head>
+<body class="painel">
+<header class="topo"><h1>Luz DI</h1><span class="sub" id="sub"></span></header>
+<main id="conteudo"><p class="nota">Conectando ao Owlbear…</p></main>
+<script>
+// Se em 10 segundos o painel não conectar, explica o que fazer (e mostra o erro, se houver).
+(function () {
+  var erro = "";
+  window.addEventListener("error", function (e) { erro = erro || (e.message || "erro ao carregar"); });
+  window.addEventListener("unhandledrejection", function (e) { erro = erro || String(e.reason && e.reason.message || e.reason); });
+  setTimeout(function () {
+    var m = document.getElementById("conteudo");
+    if (m && /Conectando/.test(m.textContent)) m.innerHTML = '<p class="nota aviso">O painel não conectou ao Owlbear. Feche e abra de novo o painel. Se continuar, recarregue a página da sala.' + (erro ? "<br>Erro: " + erro.replace(/</g, "&lt;") : "") + "</p>";
+  }, 10000);
+})();
+</script>
+<script type="module" src="painel.js?v=1"></script>
+</body>
+</html>

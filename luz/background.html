@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8">
+<script>
+// O Owlbear avisa "pronto" assim que a página carrega; o kit dele vem da internet e pode chegar depois.
+window.__obrFila = [];
+window.__obrGuarda = function (e) { window.__obrFila.push({ data: e.data, origin: e.origin }); };
+window.addEventListener("message", window.__obrGuarda);
+</script>
+<title>Luz DI · motor</title></head>
+<body><script type="module" src="background.js?v=1"></script></body>
+</html>
