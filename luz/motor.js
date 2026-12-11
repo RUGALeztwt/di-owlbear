@@ -1,12 +1,13 @@
 // O motor da Luz DI: roda escondido em cada tela da sala (mestre e jogadores).
 // Lê as luzes dos itens, as paredes do Dynamic Fog e o ambiente da cena, e mantém os efeitos locais
 // (só desta tela) que escurecem e iluminam o mapa. Recebe o OBR de fora para dar para testar sem o Owlbear.
-import { ID, K_LUZ, K_AMB, K_EFEITO, K_ESTADO, K_LOCAL, lerLocal, normalizaLuz, normalizaAmb, PRESETS_LUZ, ambienteDoCiclo } from "./nucleo.js?v=2";
-import { planejaCena, ambienteFinal } from "./calculo.js?v=2";
-import { MAX_LUZES, gerarShaderRastro, uniformsRastro } from "./shader.js?v=2";
+import { ID, K_LUZ, K_AMB, K_EFEITO, K_ESTADO, K_LOCAL, lerLocal, normalizaLuz, normalizaAmb, PRESETS_LUZ, ambienteDoCiclo } from "./nucleo.js?v=3";
+import { planejaCena, ambienteFinal } from "./calculo.js?v=3";
+import { MAX_LUZES, gerarShaderRastro, uniformsRastro } from "./shader.js?v=3";
 
 const Z_TOPO = 9e14; // fica acima de tudo na camada escolhida
-const ARRASTE_MAX = 15; // quadrados: até onde o rastro acompanha um arraste antes de soltar
+const ARRASTE_MAX = 12; // quadrados: até onde o rastro acompanha um arraste antes de soltar
+const MAX_RASTROS = 3; // tokens com rastro ao mesmo tempo (cada um custa dois efeitos na tela)
 const v3 = (a) => ({ x: a[0], y: a[1], z: a[2] });
 
 export function iniciarMotor(OBR, sdk, opcoes = {}) {
@@ -15,7 +16,7 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
   const agora = opcoes.agora || (() => performance.now());
   const relogio = opcoes.relogio || (() => Date.now()); // hora de verdade, igual em todas as telas (para o ciclo)
   const S = {
-    memoria: new Map(), itens: [], paredes: [], assinParedes: "", meta: {}, dpi: 150, papel: "PLAYER",
+    memoria: new Map(), itens: [], paredes: [], assinParedes: "", meta: {}, dpi: 150, papel: "PLAYER", limites: null, assMapa: "",
     local: lerLocal(), vista: null, orcamento: opcoes.orcamento || orcamentoGPU(), selLocal: new Set(), selGrupo: new Set(),
   };
   let efeito = null; // { id, chave, camada }
@@ -76,7 +77,8 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
     try {
       const ciclo = cicloDaCena();
       const ambRgb = ciclo ? ambienteDoCiclo(ciclo, relogio()).rgb : null;
-      plano = planejaCena({ itens: S.itens, paredesLocais: S.paredes, metaCena: S.meta, dpi: S.dpi, papel: S.papel, local: S.local, vista: S.vista, orcamento: S.orcamento, memoria: S.memoria, ambRgb });
+      await atualizaLimites();
+      plano = planejaCena({ itens: S.itens, paredesLocais: S.paredes, metaCena: S.meta, dpi: S.dpi, papel: S.papel, local: S.local, vista: S.vista, orcamento: S.orcamento, memoria: S.memoria, ambRgb, limites: S.limites });
       diag.aplicacoes++;
       if (!plano.ativo) {
         await removeTudo();
@@ -120,6 +122,26 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
     }
   }
 
+  // O retângulo do mapa (itens da camada MAP): fora dele os efeitos não mexem em nada.
+  async function atualizaLimites() {
+    const mapas = S.itens.filter((i) => i.layer === "MAP" && i.visible !== false);
+    const ass = mapas
+      .map((i) => [i.id, i.position.x, i.position.y, i.rotation, i.scale && i.scale.x, i.scale && i.scale.y, i.image && i.image.width, i.image && i.image.height, i.grid && i.grid.dpi].join(","))
+      .join("|");
+    if (ass === S.assMapa) return;
+    S.assMapa = ass;
+    if (!mapas.length) {
+      S.limites = null;
+      return;
+    }
+    try {
+      const b = await OBR.scene.items.getItemBounds(mapas.map((i) => i.id));
+      S.limites = b && b.min && b.max ? { min: b.min, max: b.max } : null;
+    } catch (e) {
+      S.limites = null;
+    }
+  }
+
   function trocaAmbiente(uniforms) {
     const amb = v3(ambMostrado);
     return uniforms.map((u) => {
@@ -140,7 +162,7 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
     });
     lista.sort((a, b) => a.d - b.d);
     let viz = lista.slice(0, 4).map((x) => x.j);
-    const custo = (js) => 3 + [i, ...js].reduce((t, j) => t + 6 + Math.ceil((plano.estrutura.paredes[j] * 4) / 3), 0);
+    const custo = (js) => 14 + [i, ...js].reduce((t, j) => t + 6 + Math.ceil((plano.estrutura.paredes[j] * 4) / 3), 0);
     while (viz.length && custo(viz) > S.orcamento) viz = viz.slice(0, -1);
     return viz;
   }
@@ -154,6 +176,7 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
     if (efeito && efeito.camada !== camada) await removeTudo();
     const uniforms = trocaAmbiente(plano.uniforms);
     const novos = [];
+    const pendente = { efeito: null, rastros: [] }; // só vale depois que o Owlbear aceitar os itens novos
     const atualiza = new Map(); // id -> função que muda o item
     let rapido = true;
 
@@ -174,7 +197,7 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
         .metadata({ [K_EFEITO]: true })
         .build();
       novos.push(item);
-      efeito = { id: item.id, chave: plano.chave, camada };
+      pendente.efeito = { id: item.id, chave: plano.chave, camada };
       diag.compilacoes++;
     } else {
       const mudouShader = efeito.chave !== plano.chave;
@@ -194,7 +217,7 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
     const sel = new Set([...S.selLocal, ...S.selGrupo]);
     const querem = new Map();
     plano.luzes.forEach((l, i) => {
-      if (sel.has(l.id) && !l.travado) querem.set(l.id, i);
+      if (sel.has(l.id) && !l.travado && querem.size < MAX_RASTROS) querem.set(l.id, i);
     });
     const apagar = [];
     for (const [id, r] of rastros) {
@@ -211,9 +234,10 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
       const ks = [plano.estrutura.paredes[i], ...viz.map((j) => plano.estrutura.paredes[j])];
       const ls = [l, ...viz.map((j) => plano.luzes[j])];
       const chave = ks.join(",") + "|" + plano.estrutura.amostras;
-      const u = uniformsRastro(ls, ks, ambMostrado, ajuste, H);
+      const u = uniformsRastro(ls, ks, ambMostrado, ajuste, H, plano.limites, S.local.depurar ? 0.35 * S.dpi : 0);
+      const pos = { x: l.x - H, y: l.y - H };
       let r = rastros.get(id);
-      if (r && Math.abs(r.H - H) > 0.5) {
+      if (r && (Math.abs(r.H - H) > 0.5 || r.recriar)) {
         apagar.push(r.esc, r.cla);
         rastros.delete(id);
         r = null;
@@ -225,7 +249,7 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
             .effectType("STANDALONE")
             .width(4 * H)
             .height(4 * H)
-            .position({ x: l.x - H, y: l.y - H })
+            .position(pos)
             .attachedTo(id)
             .disableAttachmentBehavior(["ROTATION", "SCALE", "COPY"])
             .sksl(gerarShaderRastro(ks, plano.estrutura.amostras, modo))
@@ -242,14 +266,33 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
         const esc = cria("escurece");
         const cla = cria("clareia");
         novos.push(esc, cla);
-        rastros.set(id, { esc: esc.id, cla: cla.id, H, chave });
+        pendente.rastros.push([id, { esc: esc.id, cla: cla.id, H, chave }]);
         diag.rastros++;
       } else {
         const mudou = r.chave !== chave;
         const amostras = plano.estrutura.amostras;
+        // O Owlbear move o rastro junto com o token. Se ele parado não estiver onde a conta espera
+        // (posição fixa da luz menos H), o rastro é refeito na próxima volta, em vez de desenhar no lugar errado.
+        // (Logo depois de soltar o token, o Owlbear pode levar um instante para mover o rastro: só refaz
+        // se a diferença durar mais de um segundo.)
+        const confere = (d) => {
+          const longe = d.position && Math.hypot(d.position.x - pos.x, d.position.y - pos.y) > 1;
+          if (!longe) {
+            r.desvioDesde = 0;
+            return;
+          }
+          if (!r.desvioDesde) {
+            r.desvioDesde = agora();
+            setTimeout(agenda, 1100);
+          } else if (agora() - r.desvioDesde > 1000) {
+            r.recriar = true;
+            diag.rastrosRefeitos = (diag.rastrosRefeitos || 0) + 1;
+          }
+        };
         atualiza.set(r.esc, (d) => {
           if (mudou) d.sksl = gerarShaderRastro(ks, amostras, "escurece");
           d.uniforms = u;
+          confere(d);
         });
         atualiza.set(r.cla, (d) => {
           if (mudou) d.sksl = gerarShaderRastro(ks, amostras, "clareia");
@@ -262,8 +305,16 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
       }
     }
 
-    if (apagar.length) await OBR.scene.local.deleteItems(apagar);
-    if (novos.length) await OBR.scene.local.addItems(novos);
+    if (apagar.length) {
+      try {
+        await OBR.scene.local.deleteItems(apagar); // o Owlbear pode já ter apagado (token removido)
+      } catch (e) {}
+    }
+    if (novos.length) {
+      await OBR.scene.local.addItems(novos); // se der erro, nada fica marcado como criado e a próxima volta tenta de novo
+      if (pendente.efeito) efeito = pendente.efeito;
+      for (const [id, r] of pendente.rastros) rastros.set(id, r);
+    }
     if (atualiza.size) {
       await OBR.scene.local.updateItems(
         [...atualiza.keys()],
@@ -276,6 +327,7 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
         rapido
       );
     }
+    if ([...rastros.values()].some((r) => r.recriar)) agenda();
   }
 
   async function removeTudo() {

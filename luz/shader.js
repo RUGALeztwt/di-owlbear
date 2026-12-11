@@ -62,6 +62,24 @@ float corta(vec2 p, vec2 l, vec4 w) {
 vec3 corta3(vec2 p, vec2 l, vec2 n, vec4 w) {
   return vec3(corta(p, l, w), corta(p, l + n, w), corta(p, l - n, w));
 }
+// Fora do mapa (lim0.z = 1 liga o limite) o efeito não mexe em nada.
+bool foraDoMapa(vec2 p) {
+  return lim0.z > 0.5 && (p.x < lim0.x || p.y < lim0.y || p.x > lim1.x || p.y > lim1.y);
+}
+`;
+const INVERSA = `
+mat3 inv3(mat3 m) {
+  float a00 = m[0][0]; float a01 = m[0][1]; float a02 = m[0][2];
+  float a10 = m[1][0]; float a11 = m[1][1]; float a12 = m[1][2];
+  float a20 = m[2][0]; float a21 = m[2][1]; float a22 = m[2][2];
+  float b01 = a22 * a11 - a12 * a21;
+  float b11 = -a22 * a10 + a12 * a20;
+  float b21 = a21 * a10 - a11 * a20;
+  float det = a00 * b01 + a01 * b11 + a02 * b21;
+  return mat3(b01, -a22 * a01 + a02 * a21, a12 * a01 - a02 * a11,
+              b11, a22 * a00 - a02 * a20, -a12 * a00 + a02 * a10,
+              b21, -a21 * a00 + a01 * a20, a11 * a00 - a01 * a10) / det;
+}
 `;
 
 // O número de cada float da fila de paredes, escrito como componente de um vec3 (W0_3.y etc.)
@@ -121,11 +139,13 @@ export function gerarShader(e) {
   L.push("uniform float time;");
   L.push("uniform vec3 amb;"); // luz do ambiente (cor × nível)
   L.push("uniform vec3 ajuste;"); // x: ganho das luzes, y: pontilhado contra faixas, z: reservado
+  L.push("uniform vec3 lim0;", "uniform vec3 lim1;"); // o retângulo do mapa (mín, máx) e se ele vale
   e.paredes.forEach((k, i) => L.push(...uniformsDeclarados(i, k)));
   L.push(FUNCOES);
   e.paredes.forEach((k, i) => L.push(funcaoLuz(i, k, e.amostras)));
   L.push("half4 main(float2 coord) {");
   L.push("  vec2 p = coord;");
+  L.push("  if (foraDoMapa(p)) { return half4(0.0); }");
   L.push("  vec3 soma = vec3(0.0);");
   L.push("  vec3 calor = vec3(0.0);");
   e.paredes.forEach((k, i) => {
@@ -142,26 +162,52 @@ export function gerarShader(e) {
 }
 
 // O rastro de uma luz durante o arraste. modo "escurece" (HARD_LIGHT) ou "clareia" (COLOR_DODGE).
-// position (do Owlbear) é a posição ao vivo deste efeito, que anda preso ao token; Tf = (posição fixa da luz, H),
-// e o token fica em position + H. Se o token não saiu do lugar, o efeito não muda nada.
 // ks[0] = paredes da luz arrastada; ks[1..] = paredes das outras luzes que alcançam a mesma área
 // (elas entram na conta para o rastro não clarear demais onde já havia outra luz).
+//
+// Onde o token está agora: o efeito anda preso ao token, e modelView leva os pontos dele até a tela
+// na posição ao vivo. Voltando da tela para o mundo com a inversa de view, sai a posição ao vivo da origem
+// do efeito. Parado, ela é a posição em que o efeito foi posto (P0 = posição fixa - H, ou P0 - 2H se o
+// Owlbear desenhar o retângulo centrado); a diferença é o quanto o token andou. Se a conta não fecha com
+// nenhuma das duas, o efeito não faz nada (falha segura). Onde não há nada a mudar, a saída é transparente.
+// Td = (marcadores de teste ligados, raio dos marcadores).
 export function gerarShaderRastro(ks, amostras, modo) {
   const L = [];
-  L.push("uniform float time;", "uniform vec2 position;", "uniform mat3 model;");
-  L.push("uniform vec3 amb;", "uniform vec3 ajuste;", "uniform vec3 Tf;");
+  L.push("uniform float time;", "uniform mat3 modelView;", "uniform mat3 view;");
+  L.push("uniform vec3 amb;", "uniform vec3 ajuste;", "uniform vec3 Tf;", "uniform vec3 Td;", "uniform vec3 lim0;", "uniform vec3 lim1;");
   ks.forEach((k, i) => L.push(...uniformsDeclarados(i, k)));
   L.push(FUNCOES);
+  L.push(INVERSA);
   ks.forEach((k, i) => L.push(funcaoLuz(i, k, amostras)));
   L.push(`vec3 mDe(vec3 soma, vec3 calor) {
   vec3 I = 1.0 - exp(-soma * ajuste.x * 1.6);
   return amb + (1.0 - amb) * I + calor * ajuste.x;
+}
+vec2 mundo(vec2 c, mat3 vi) {
+  vec2 s = (vec3(c, 1.0) * modelView).xy;
+  return (vec3(s, 1.0) * vi).xy;
 }`);
-  const nada = modo === "escurece" ? "half4(0.5, 0.5, 0.5, 1.0)" : "half4(0.0, 0.0, 0.0, 1.0)";
   L.push("half4 main(float2 coord) {");
-  L.push("  vec2 vivo = position + vec2(Tf.z);");
-  L.push(`  if (length(vivo - Tf.xy) < 0.5) { return ${nada}; }`);
-  L.push("  vec2 pw = (vec3(coord, 1.0) * model).xy;");
+  L.push("  mat3 vi = inv3(view);");
+  L.push("  float H = Tf.z;");
+  L.push("  vec2 P0 = Tf.xy - vec2(H);");
+  L.push("  vec2 d1 = mundo(vec2(0.0), vi) - P0;");
+  L.push("  vec2 d2 = d1 + vec2(2.0 * H);");
+  L.push("  vec2 desl = dot(d1, d1) <= dot(d2, d2) ? d1 : d2;");
+  L.push("  vec2 pw = mundo(coord, vi);");
+  if (modo === "escurece") {
+    // Marcadores de teste: anel vermelho onde a luz está para o Owlbear, verde onde o rastro acha que o token está.
+    L.push("  if (Td.x > 0.5) {");
+    L.push("    float rv = abs(length(pw - Tf.xy) - Td.y);");
+    L.push("    float rg = abs(length(pw - (Tf.xy + desl)) - Td.y * 0.7);");
+    L.push("    if (rv < Td.y * 0.12) { return half4(1.0, 0.0, 0.0, 1.0); }");
+    L.push("    if (rg < Td.y * 0.12) { return half4(0.0, 1.0, 0.0, 1.0); }");
+    L.push("  }");
+  }
+  L.push("  float dd = length(desl);");
+  L.push("  if (!(dd >= 0.5 && dd <= H)) { return half4(0.0); }"); // parado, longe demais ou conta inválida (NaN)
+  L.push("  if (foraDoMapa(pw)) { return half4(0.0); }");
+  L.push("  vec2 vivo = Tf.xy + desl;");
   L.push("  vec3 soma = vec3(0.0);");
   L.push("  vec3 calor = vec3(0.0);");
   ks.forEach((k, i) => {
@@ -170,8 +216,15 @@ export function gerarShaderRastro(ks, amostras, modo) {
   L.push("  vec2 a = luz0(pw, Tf.xy);");
   L.push("  vec2 b = luz0(pw, vivo);");
   L.push("  vec3 F = mDe(soma + L0c * b.x, calor + L0c * b.y) / max(mDe(soma + L0c * a.x, calor + L0c * a.y), vec3(0.001));");
-  if (modo === "escurece") L.push("  return half4(clamp(min(F, vec3(1.0)), 0.0, 1.0) * 0.5, 1.0);");
-  else L.push("  vec3 g = max(F, vec3(1.0));", "  return half4(clamp(1.0 - 1.0 / g, 0.0, 0.996), 1.0);");
+  if (modo === "escurece") {
+    L.push("  vec3 m = clamp(min(F, vec3(1.0)), 0.0, 1.0);");
+    L.push("  if (m.x > 0.999 && m.y > 0.999 && m.z > 0.999) { return half4(0.0); }");
+    L.push("  return half4(m * 0.5, 1.0);");
+  } else {
+    L.push("  vec3 g = max(F, vec3(1.0));");
+    L.push("  if (g.x < 1.001 && g.y < 1.001 && g.z < 1.001) { return half4(0.0); }");
+    L.push("  return half4(clamp(1.0 - 1.0 / g, 0.0, 0.996), 1.0);");
+  }
   L.push("}");
   return L.join("\n");
 }
@@ -199,20 +252,28 @@ function uniformsDaLuz(u, l, i, kParedes) {
 // luzes: [{ x, y, raio, cor: [r,g,b] (0..1), intensidade, miolo, anim, vel, forca, semente,
 //           cone (meia-abertura, rad), dir: [dx,dy], suave (rad), fonte, sombras, brilho, paredes: [[ax,ay,bx,by], ...] }]
 // amb: [r,g,b]   ajuste: { ganho, pontilhado }
-export function montarUniforms(luzes, amb, ajuste, e) {
+function uniformsLimite(u, lim) {
+  u.push({ name: "lim0", value: lim ? v3(lim.min.x, lim.min.y, 1) : v3(0, 0, 0) });
+  u.push({ name: "lim1", value: lim ? v3(lim.max.x, lim.max.y, 0) : v3(0, 0, 0) });
+}
+
+export function montarUniforms(luzes, amb, ajuste, e, lim) {
   const u = [];
   u.push({ name: "amb", value: v3(amb[0], amb[1], amb[2]) });
   u.push({ name: "ajuste", value: v3(ajuste.ganho, ajuste.pontilhado, 0) });
+  uniformsLimite(u, lim);
   luzes.forEach((l, i) => uniformsDaLuz(u, l, i, e.paredes[i]));
   return u;
 }
 
 // Os valores do rastro: luzes[0] é a arrastada (na posição fixa, a que o Owlbear conhece), as outras são vizinhas.
-export function uniformsRastro(luzes, ks, amb, ajuste, H) {
+export function uniformsRastro(luzes, ks, amb, ajuste, H, lim, marcadores) {
   const u = [];
   u.push({ name: "amb", value: v3(amb[0], amb[1], amb[2]) });
   u.push({ name: "ajuste", value: v3(ajuste.ganho, ajuste.pontilhado, 0) });
   u.push({ name: "Tf", value: v3(luzes[0].x, luzes[0].y, H) });
+  u.push({ name: "Td", value: v3(marcadores ? 1 : 0, marcadores || 0, 0) });
+  uniformsLimite(u, lim);
   luzes.forEach((l, i) => uniformsDaLuz(u, l, i, ks[i]));
   return u;
 }

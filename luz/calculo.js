@@ -1,7 +1,7 @@
 // A parte que só faz contas (sem Owlbear): transforma tokens em luzes, desenhos e paredes em segmentos,
 // escolhe as paredes de cada luz e monta o que o efeito precisa. Dá para testar fora do Owlbear.
-import { K_LUZ, K_DF, normalizaLuz, normalizaAmb, hexParaRgb, corAmbiente, clamp, num } from "./nucleo.js?v=2";
-import { ANIM, MAX_LUZES, gerarShader, montarUniforms, chaveEstrutura } from "./shader.js?v=2";
+import { K_LUZ, K_DF, normalizaLuz, normalizaAmb, hexParaRgb, corAmbiente, clamp, num } from "./nucleo.js?v=3";
+import { ANIM, MAX_LUZES, gerarShader, montarUniforms, chaveEstrutura } from "./shader.js?v=3";
 
 const RAD = Math.PI / 180;
 
@@ -232,8 +232,10 @@ function anguloVisto(px, py, s) {
 
 // Distribui as paredes entre as luzes sem passar do orçamento de uniforms da placa de vídeo.
 // orcamento = quantos vec3 o efeito pode usar no total. Cada luz gasta 6, cada parede 4/3.
-// Cada luz recebe um "balde" de paredes de tamanho fixo (4, 8, 12, 16, 24...). Enquanto o token anda,
-// o balde não muda, então o shader não precisa ser recompilado: só os valores mudam.
+//
+// Para o shader quase nunca precisar ser recompilado (o que fazia a noite piscar), a forma dele é fixa:
+// as luzes ocupam "vagas" de 4 em 4 (4, 8, 12, 16) e todas as vagas testam o mesmo número de paredes
+// (um "balde": 8, 12, 16, 24...), que só cresce quando alguma luz precisa de mais. Vaga vazia não ilumina.
 const BALDES = [0, 4, 8, 12, 16, 24, 32, 48, 64];
 const balde = (n) => BALDES.find((b) => b >= n) ?? 64;
 export function distribuiParedes(luzes, segs, orcamento, memoria = new Map(), maxPorLuz = 64) {
@@ -246,33 +248,23 @@ export function distribuiParedes(luzes, segs, orcamento, memoria = new Map(), ma
     lista.sort((a, b) => b.peso - a.peso);
     return lista.map((c) => c.s);
   });
-  const k = cand.map((c, i) => {
-    if (!luzes[i].sombras) return 0;
-    let b = balde(Math.min(c.length, maxPorLuz));
-    const ant = memoria.get(luzes[i].id);
-    if (ant !== undefined && ant >= b && ant <= 2 * b + 8) b = ant; // não encolhe por pouco
-    return b;
-  });
-  const custo = () => k.reduce((t, ki) => t + 6 + Math.ceil((ki * 4) / 3), 0);
-  while (custo() > orcamento) {
-    let maior = -1;
-    let idx = -1;
-    k.forEach((ki, i) => {
-      if (ki > maior) {
-        maior = ki;
-        idx = i;
-      }
-    });
-    if (maior <= 0) break;
-    k[idx] = BALDES[Math.max(0, BALDES.indexOf(maior) - 1)];
-  }
+  const vagas = Math.max(4, Math.ceil(luzes.length / 4) * 4);
+  const precisa = cand.reduce((m, c) => Math.max(m, Math.min(c.length, maxPorLuz)), 0);
+  let b = balde(Math.max(8, precisa));
+  const ant = memoria.get("__balde");
+  if (ant !== undefined && ant >= b && ant <= 2 * b + 8) b = ant; // não encolhe por pouco
+  const custo = (bb) => 4 + vagas * (6 + Math.ceil((bb * 4) / 3));
+  while (b > 0 && custo(b) > orcamento) b = BALDES[BALDES.indexOf(b) - 1];
+  memoria.set("__balde", b);
   luzes.forEach((l, i) => {
-    l.paredes = cand[i].slice(0, k[i]);
-    l.paredesCortadas = Math.max(0, cand[i].length - k[i]);
-    memoria.set(l.id, k[i]);
+    l.paredes = cand[i].slice(0, b);
+    l.paredesCortadas = Math.max(0, cand[i].length - b);
   });
-  return k;
+  return { vagas, balde: b };
 }
+
+// Luz de enfeite para as vagas vazias: raio zero, não ilumina nada.
+export const LUZ_VAZIA = { id: "", x: 1e7, y: 1e7, raio: 0, cor: [0, 0, 0], intensidade: 0, miolo: 0, anim: 0, vel: 1, forca: 0, semente: 0, cone: 3.2, dir: [0, -1], suave: 0, fonte: 0, sombras: false, brilho: 0, paredes: [] };
 
 // As paredes só mudam quando o Dynamic Fog mexe nelas; não precisa simplificar tudo de novo a cada token que anda.
 const memoParedes = new WeakMap();
@@ -327,10 +319,14 @@ export function planejaCena(ent) {
     };
     luzes = todas.slice().sort((a, b) => nota(b) - nota(a)).slice(0, MAX_LUZES);
   }
+  // Ordem fixa (pelo id): o Owlbear reordena os itens quando um token é mexido, e mudar a ordem das luzes
+  // mudaria o shader, que o Owlbear teria que recompilar (a noite piscava ao soltar um token).
+  luzes = luzes.slice().sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
   if (qualidade === "baixa") luzes.forEach((l) => (l.sombras = false));
-  const kParedes = distribuiParedes(luzes, segs, Math.max(60, (ent.orcamento || 220) - 4), ent.memoria);
-  const e = { paredes: kParedes, amostras: qualidade === "alta" ? 3 : 1 };
+  const forma = distribuiParedes(luzes, segs, Math.max(60, (ent.orcamento || 220) - 4), ent.memoria);
+  const e = { paredes: new Array(forma.vagas).fill(forma.balde), amostras: qualidade === "alta" ? 3 : 1 };
+  const comVagas = luzes.concat(new Array(forma.vagas - luzes.length).fill(LUZ_VAZIA));
 
   const base = ent.ambRgb || corAmbiente(amb);
   const { ambAlvo, ganho, lumBase } = ambienteFinal(base, amb, ent.papel, local);
@@ -342,7 +338,8 @@ export function planejaCena(ent) {
     estrutura: e,
     chave: chaveEstrutura(e),
     sksl: ativo ? gerarShader(e) : "",
-    uniforms: ativo ? montarUniforms(luzes, ambAlvo, { ganho, pontilhado: 1 / 255 }, e) : [],
+    uniforms: ativo ? montarUniforms(comVagas, ambAlvo, { ganho, pontilhado: 1 / 255 }, e, ent.limites || null) : [],
+    limites: ent.limites || null,
     ambAlvo,
     ganho,
     luzes,
@@ -357,6 +354,7 @@ export function planejaCena(ent) {
       paredesCortadas: luzes.reduce((t, l) => t + (l.paredesCortadas || 0), 0),
       qualidade,
       nivel: amb.nivel,
+      mapa: ent.limites ? [Math.round(ent.limites.min.x), Math.round(ent.limites.min.y), Math.round(ent.limites.max.x), Math.round(ent.limites.max.y)] : null,
     },
   };
 }

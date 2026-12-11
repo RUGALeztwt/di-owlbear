@@ -65,7 +65,11 @@ O site do Bestiário DI no GitHub já está no ar, e a Luz DI fica na pasta `luz
 - **A luz atravessa uma parede:**
   - Abra *Diagnóstico* no painel.
   - Se aparecer "ficaram de fora", a placa de vídeo chegou no limite de paredes por luz. Diminua o alcance das luzes grandes.
-- **A luz não acompanha o arraste:** confira em *Diagnóstico* se aparece "1 token(s) selecionado(s) com rastro agora" enquanto o token está selecionado. Tokens travados não ganham rastro, porque não podem ser arrastados.
+- **A luz não acompanha o arraste, ou aparece no lugar errado:**
+  - Em *Diagnóstico*, ligue **Mostrar marcadores do rastro**.
+  - Selecione um token com luz e arraste. O anel vermelho fica onde a luz estava, e o verde tem que acompanhar o token.
+  - Mande um print disso junto com o relatório.
+  - Tokens travados não ganham rastro, porque não podem ser arrastados. No máximo 3 tokens selecionados têm rastro ao mesmo tempo.
 - **A tela ficou pesada:** em *Só nesta tela*, escolha a qualidade **Sombras duras** ou **Sem sombras**. Cada jogador pode fazer isso na própria tela.
 - **Para pedir ajuda:** no *Diagnóstico*, clique em **Copiar relatório** e mande o texto.
 

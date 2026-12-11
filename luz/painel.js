@@ -1,8 +1,8 @@
 // O painel da Luz DI: o ambiente da cena (dia, noite, breu...), os ajustes desta tela,
 // a lista de luzes e o diagnóstico. O mestre vê tudo; o jogador vê só os ajustes da própria tela.
-import OBR from "./obr.js?v=2";
-import { K_LUZ, K_AMB, K_ESTADO, PRESETS_AMB, PRESETS_LUZ, normalizaAmb, normalizaLuz, lerLocal, gravaLocal, ambienteDoCiclo, fracaoCiclo, ancoraPara } from "./nucleo.js?v=2";
-import { h, faixa, marca, escolha, aplicaTema, q } from "./comum.js?v=2";
+import OBR from "./obr.js?v=3";
+import { K_LUZ, K_AMB, K_ESTADO, PRESETS_AMB, PRESETS_LUZ, normalizaAmb, normalizaLuz, lerLocal, gravaLocal, ambienteDoCiclo, fracaoCiclo, ancoraPara } from "./nucleo.js?v=3";
+import { h, faixa, marca, escolha, aplicaTema, q } from "./comum.js?v=3";
 
 const raiz = document.getElementById("conteudo");
 let papel = "PLAYER";
@@ -147,7 +147,8 @@ function mostraDiag() {
     `Paredes por luz: ${(r.paredesPorLuz || []).join(", ") || "—"}${r.paredesCortadas ? ` · ${r.paredesCortadas} ficaram de fora (orçamento da placa de vídeo)` : ""}`,
     `Qualidade: ${r.qualidade || "—"} · orçamento: ${e.orcamento} vec3 · shader: ${e.chave || "—"}`,
     `Eventos de itens recebidos: ${e.eventosItens} · atualizações: ${e.aplicacoes} · compilações: ${e.compilacoes}`,
-    `Rastro do arraste: ${e.rastrosAtivos ?? 0} token(s) selecionado(s) com rastro agora · ${e.rastros ?? 0} criado(s) desde que abriu`,
+    `Rastro do arraste: ${e.rastrosAtivos ?? 0} token(s) selecionado(s) com rastro agora · ${e.rastros ?? 0} criado(s) desde que abriu${e.rastrosRefeitos ? ` · ${e.rastrosRefeitos} refeito(s) por estarem fora do lugar` : ""}`,
+    `Limite do mapa: ${r.mapa ? r.mapa.join(", ") : "nenhum (sem itens na camada de mapa)"}`,
     `Última notícia do motor: há ${idade}s`,
     e.erros && e.erros.length ? "Erros:\n" + e.erros.join("\n") : "Sem erros.",
   ].join("\n");
@@ -380,7 +381,22 @@ function desenha() {
     partes.push(h("p", { class: "nota", text: "O mestre controla a luz da cena. Aqui você ajusta só o desempenho na sua tela." }));
   }
   partes.push(...secaoTela());
-  partes.push(h("details", null, h("summary", { text: "Diagnóstico" }), diagBox, h("div", { class: "fila" }, h("button", { type: "button", class: "bt", text: "Copiar relatório", onclick: copia }))));
+  const local = lerLocal();
+  partes.push(
+    h(
+      "details",
+      null,
+      h("summary", { text: "Diagnóstico" }),
+      diagBox,
+      h("div", { class: "fila" }, h("button", { type: "button", class: "bt", text: "Copiar relatório", onclick: copia })),
+      marca("Mostrar marcadores do rastro (teste)", Boolean(local.depurar), (v) => {
+        const l = lerLocal();
+        l.depurar = v;
+        gravaLocal(l);
+      }),
+      h("p", { class: "nota", text: "Com os marcadores ligados, selecione um token com luz e arraste: o anel vermelho fica onde a luz estava e o verde deve acompanhar o token. Só aparece na sua tela." })
+    )
+  );
   raiz.replaceChildren(...partes);
   desenhaLista();
   mostraDiag();
