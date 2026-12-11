@@ -48,6 +48,13 @@ export const ANIMACOES = { nenhuma: "Nenhuma", fogo: "Tremular (fogo)", pulsar: 
 // nivel: 0 = breu, 1 = dia claro. cor: o tom da luz do ambiente (só o tom; o nível dá o brilho).
 export const AMB_PADRAO = { preset: "dia", cor: "#ffffff", nivel: 1, transicao: 3, dfLuzes: true, qualidade: "alta", ganho: 1 };
 
+// ---------- Ciclo do dia ----------
+// O dia passa pelas fases em ordem e volta ao começo. Cada fase fica parada um pouco e depois vira a próxima devagar.
+// estado: "parado" | "rodando" | "pausado". ancora: o instante (ms) em que o dia começou. pausa: onde parou (0 a 1).
+export const FASES_PADRAO = ["dia", "nublado", "entardecer", "noite", "semlua"];
+export const CICLO_PADRAO = { estado: "parado", fases: FASES_PADRAO, minutos: 15, ancora: 0, pausa: 0 };
+const PARADA = 0.4; // fração de cada fase em que ela fica parada antes de começar a virar a próxima
+
 export const PRESETS_AMB = {
   dia: { nome: "Dia", cor: "#ffffff", nivel: 1 },
   nublado: { nome: "Nublado", cor: "#d8dde6", nivel: 0.78 },
@@ -97,8 +104,48 @@ export function normalizaLuz(c) {
   return o;
 }
 
+export function normalizaCiclo(c) {
+  const o = Object.assign({}, CICLO_PADRAO, c && typeof c === "object" ? c : {});
+  if (!["parado", "rodando", "pausado"].includes(o.estado)) o.estado = "parado";
+  o.fases = Array.isArray(o.fases) ? o.fases.filter((f) => f in PRESETS_AMB) : FASES_PADRAO.slice();
+  if (o.fases.length < 2) o.fases = FASES_PADRAO.slice();
+  o.minutos = clamp(num(o.minutos, 15), 0.5, 240);
+  o.ancora = num(o.ancora, 0);
+  o.pausa = clamp(num(o.pausa, 0), 0, 1);
+  return o;
+}
+
+// Em que ponto do dia (0 a 1) o ciclo está agora.
+export function fracaoCiclo(c, agora) {
+  if (c.estado === "rodando") {
+    const f = (agora - c.ancora) / (c.minutos * 60000);
+    return f - Math.floor(f);
+  }
+  return c.pausa;
+}
+
+// A luz do ambiente neste ponto do dia, e em que fase ele está.
+export function ambienteDoCiclo(c, agora) {
+  const n = c.fases.length;
+  const fr = fracaoCiclo(c, agora);
+  const pos = fr * n;
+  const k = Math.min(n - 1, Math.floor(pos));
+  const u = pos - k;
+  const w0 = u < PARADA ? 0 : (u - PARADA) / (1 - PARADA);
+  const w = w0 * w0 * (3 - 2 * w0);
+  const a = corAmbiente(PRESETS_AMB[c.fases[k]]);
+  const b = corAmbiente(PRESETS_AMB[c.fases[(k + 1) % n]]);
+  return { rgb: a.map((v, i) => v + (b[i] - v) * w), fase: c.fases[k], proxima: c.fases[(k + 1) % n], mistura: w, fracao: fr };
+}
+
+// Onde a âncora precisa estar para o dia estar agora na fração fr.
+export function ancoraPara(fr, minutos, agora) {
+  return agora - fr * minutos * 60000;
+}
+
 export function normalizaAmb(a) {
   const o = Object.assign({}, AMB_PADRAO, a && typeof a === "object" ? a : {});
+  o.ciclo = normalizaCiclo(o.ciclo);
   o.nivel = clamp(num(o.nivel, 1), 0, 1);
   o.transicao = clamp(num(o.transicao, 3), 0, 30);
   o.ganho = clamp(num(o.ganho, 1), 0, 3);

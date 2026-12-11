@@ -8,6 +8,10 @@
 // O Owlbear não aceita vetores (arrays) de uniforms, só valores soltos (número, vec2, vec3, mat3).
 // Então cada luz vira 6 vec3 (L0p, L0c, ...) e as paredes de cada luz viram uma fila de vec3 (W0_0, W0_1, ...),
 // e o código do shader é gerado de acordo com quantas luzes e paredes existem.
+//
+// O rastro: o Owlbear só conta a nova posição de um token quando ele é solto. Para a luz acompanhar o arraste,
+// cada token com luz que está selecionado ganha dois efeitos presos a ele (que o Owlbear move junto, em tempo real):
+// um escurece onde a luz estava e o outro acende onde o token está agora. Parado, os dois não fazem nada.
 
 export const MAX_LUZES = 16;
 export const ANIM = { nenhuma: 0, fogo: 1, pulsar: 2, piscar: 3, falhando: 4 };
@@ -65,46 +69,51 @@ function comp(i, idx) {
   return `W${i}_${Math.floor(idx / 3)}.${"xyz"[idx % 3]}`;
 }
 
-function blocoLuz(i, k, amostras) {
+// A luz i vista do ponto p, com o centro em lp: devolve (quanto ilumina, quanto "estoura" no miolo).
+function funcaoLuz(i, k, amostras) {
   const P = `L${i}`;
   const s = [];
-  s.push(`  {`);
-  s.push(`    vec2 lp = ${P}p.xy;`);
-  s.push(`    float R = ${P}p.z;`);
-  s.push(`    vec2 dv = p - lp;`);
-  s.push(`    float d = length(dv);`);
-  s.push(`    if (d < R) {`);
-  s.push(`      float an = anima(${P}a, ${P}b);`);
-  s.push(`      float m = ${P}a.x;`);
-  s.push(`      float x = clamp((d - m * R) / max(R * (1.0 - m), 1.0), 0.0, 1.0);`);
-  s.push(`      float f = 1.0 - x * x;`);
-  s.push(`      f = f * f;`);
-  s.push(`      if (${P}b.z < 3.14) {`);
-  s.push(`        float c = dot(dv / max(d, 0.001), ${P}d.xy);`);
-  s.push(`        float ang = acos(clamp(c, -1.0, 1.0));`);
-  s.push(`        float cone = 1.0 - smoothstep(${P}b.z - ${P}d.z, ${P}b.z + 0.0001, ang);`);
-  s.push(`        f *= mix(1.0, cone, smoothstep(0.0, R * 0.04, d));`);
-  s.push(`      }`);
-  s.push(`      float vis = 1.0;`);
+  s.push(`vec2 luz${i}(vec2 p, vec2 lp) {`);
+  s.push(`  float R = ${P}p.z;`);
+  s.push(`  vec2 dv = p - lp;`);
+  s.push(`  float d = length(dv);`);
+  s.push(`  if (d >= R) { return vec2(0.0); }`);
+  s.push(`  float an = anima(${P}a, ${P}b);`);
+  s.push(`  float m = ${P}a.x;`);
+  s.push(`  float x = clamp((d - m * R) / max(R * (1.0 - m), 1.0), 0.0, 1.0);`);
+  s.push(`  float f = 1.0 - x * x;`);
+  s.push(`  f = f * f;`);
+  s.push(`  if (${P}b.z < 3.14) {`);
+  s.push(`    float c = dot(dv / max(d, 0.001), ${P}d.xy);`);
+  s.push(`    float ang = acos(clamp(c, -1.0, 1.0));`);
+  s.push(`    float cone = 1.0 - smoothstep(${P}b.z - ${P}d.z, ${P}b.z + 0.0001, ang);`);
+  s.push(`    f *= mix(1.0, cone, smoothstep(0.0, R * 0.04, d));`);
+  s.push(`  }`);
+  s.push(`  float vis = 1.0;`);
   if (k > 0) {
-    s.push(`      if (${P}s.y > 0.5 && f > 0.0) {`);
-    s.push(`        vec2 nrm = vec2(-dv.y, dv.x) / max(d, 0.001) * ${P}s.x;`);
-    s.push(`        vec3 bl = vec3(0.0);`);
+    s.push(`  if (${P}s.y > 0.5 && f > 0.0) {`);
+    s.push(`    vec2 nrm = vec2(-dv.y, dv.x) / max(d, 0.001) * ${P}s.x;`);
+    s.push(`    vec3 bl = vec3(0.0);`);
     for (let j = 0; j < k; j++) {
       const b = j * 4;
       const w = `vec4(${comp(i, b)}, ${comp(i, b + 1)}, ${comp(i, b + 2)}, ${comp(i, b + 3)})`;
-      if (amostras === 3) s.push(`        bl = max(bl, corta3(p, lp, nrm, ${w}));`);
-      else s.push(`        bl.x = max(bl.x, corta(p, lp, ${w}));`);
+      if (amostras === 3) s.push(`    bl = max(bl, corta3(p, lp, nrm, ${w}));`);
+      else s.push(`    bl.x = max(bl.x, corta(p, lp, ${w}));`);
     }
-    s.push(amostras === 3 ? `        vis = 1.0 - (bl.x + bl.y + bl.z) / 3.0;` : `        vis = 1.0 - bl.x;`);
-    s.push(`      }`);
+    s.push(amostras === 3 ? `    vis = 1.0 - (bl.x + bl.y + bl.z) / 3.0;` : `    vis = 1.0 - bl.x;`);
+    s.push(`  }`);
   }
-  s.push(`      float quente = exp(-d * d / (R * R * 0.015));`);
-  s.push(`      soma += ${P}c * f * vis * an;`);
-  s.push(`      calor += ${P}c * quente * ${P}s.z * vis * an;`);
-  s.push(`    }`);
-  s.push(`  }`);
+  s.push(`  float quente = exp(-d * d / (R * R * 0.015));`);
+  s.push(`  return vec2(f, quente * ${P}s.z) * (vis * an);`);
+  s.push(`}`);
   return s.join("\n");
+}
+
+function uniformsDeclarados(i, k) {
+  const L = [];
+  for (const s of ["p", "c", "a", "b", "d", "s"]) L.push(`uniform vec3 L${i}${s};`);
+  for (let j = 0; j < Math.ceil((k * 4) / 3); j++) L.push(`uniform vec3 W${i}_${j};`);
+  return L;
 }
 
 export function gerarShader(e) {
@@ -112,16 +121,16 @@ export function gerarShader(e) {
   L.push("uniform float time;");
   L.push("uniform vec3 amb;"); // luz do ambiente (cor × nível)
   L.push("uniform vec3 ajuste;"); // x: ganho das luzes, y: pontilhado contra faixas, z: reservado
-  e.paredes.forEach((k, i) => {
-    for (const s of ["p", "c", "a", "b", "d", "s"]) L.push(`uniform vec3 L${i}${s};`);
-    for (let j = 0; j < Math.ceil((k * 4) / 3); j++) L.push(`uniform vec3 W${i}_${j};`);
-  });
+  e.paredes.forEach((k, i) => L.push(...uniformsDeclarados(i, k)));
   L.push(FUNCOES);
+  e.paredes.forEach((k, i) => L.push(funcaoLuz(i, k, e.amostras)));
   L.push("half4 main(float2 coord) {");
   L.push("  vec2 p = coord;");
   L.push("  vec3 soma = vec3(0.0);");
   L.push("  vec3 calor = vec3(0.0);");
-  e.paredes.forEach((k, i) => L.push(blocoLuz(i, k, e.amostras)));
+  e.paredes.forEach((k, i) => {
+    L.push(`  { vec2 r = luz${i}(p, L${i}p.xy); soma += L${i}c * r.x; calor += L${i}c * r.y; }`);
+  });
   // As luzes somadas saturam devagar (não estouram tudo em branco quando se sobrepõem);
   // só o miolo quente de cada luz passa de 1 e clareia além do mapa.
   L.push("  vec3 I = 1.0 - exp(-soma * ajuste.x * 1.6);");
@@ -132,7 +141,60 @@ export function gerarShader(e) {
   return L.join("\n");
 }
 
+// O rastro de uma luz durante o arraste. modo "escurece" (HARD_LIGHT) ou "clareia" (COLOR_DODGE).
+// position (do Owlbear) é a posição ao vivo deste efeito, que anda preso ao token; Tf = (posição fixa da luz, H),
+// e o token fica em position + H. Se o token não saiu do lugar, o efeito não muda nada.
+// ks[0] = paredes da luz arrastada; ks[1..] = paredes das outras luzes que alcançam a mesma área
+// (elas entram na conta para o rastro não clarear demais onde já havia outra luz).
+export function gerarShaderRastro(ks, amostras, modo) {
+  const L = [];
+  L.push("uniform float time;", "uniform vec2 position;", "uniform mat3 model;");
+  L.push("uniform vec3 amb;", "uniform vec3 ajuste;", "uniform vec3 Tf;");
+  ks.forEach((k, i) => L.push(...uniformsDeclarados(i, k)));
+  L.push(FUNCOES);
+  ks.forEach((k, i) => L.push(funcaoLuz(i, k, amostras)));
+  L.push(`vec3 mDe(vec3 soma, vec3 calor) {
+  vec3 I = 1.0 - exp(-soma * ajuste.x * 1.6);
+  return amb + (1.0 - amb) * I + calor * ajuste.x;
+}`);
+  const nada = modo === "escurece" ? "half4(0.5, 0.5, 0.5, 1.0)" : "half4(0.0, 0.0, 0.0, 1.0)";
+  L.push("half4 main(float2 coord) {");
+  L.push("  vec2 vivo = position + vec2(Tf.z);");
+  L.push(`  if (length(vivo - Tf.xy) < 0.5) { return ${nada}; }`);
+  L.push("  vec2 pw = (vec3(coord, 1.0) * model).xy;");
+  L.push("  vec3 soma = vec3(0.0);");
+  L.push("  vec3 calor = vec3(0.0);");
+  ks.forEach((k, i) => {
+    if (i > 0) L.push(`  { vec2 r = luz${i}(pw, L${i}p.xy); soma += L${i}c * r.x; calor += L${i}c * r.y; }`);
+  });
+  L.push("  vec2 a = luz0(pw, Tf.xy);");
+  L.push("  vec2 b = luz0(pw, vivo);");
+  L.push("  vec3 F = mDe(soma + L0c * b.x, calor + L0c * b.y) / max(mDe(soma + L0c * a.x, calor + L0c * a.y), vec3(0.001));");
+  if (modo === "escurece") L.push("  return half4(clamp(min(F, vec3(1.0)), 0.0, 1.0) * 0.5, 1.0);");
+  else L.push("  vec3 g = max(F, vec3(1.0));", "  return half4(clamp(1.0 - 1.0 / g, 0.0, 0.996), 1.0);");
+  L.push("}");
+  return L.join("\n");
+}
+
 const v3 = (x, y, z) => ({ x, y, z });
+
+function uniformsDaLuz(u, l, i, kParedes) {
+  const P = `L${i}`;
+  const k = l.intensidade;
+  u.push({ name: P + "p", value: v3(l.x, l.y, l.raio) });
+  u.push({ name: P + "c", value: v3(l.cor[0] * k, l.cor[1] * k, l.cor[2] * k) });
+  u.push({ name: P + "a", value: v3(l.miolo, l.anim, l.vel) });
+  u.push({ name: P + "b", value: v3(l.forca, l.semente, l.cone) });
+  u.push({ name: P + "d", value: v3(l.dir[0], l.dir[1], l.suave) });
+  u.push({ name: P + "s", value: v3(l.fonte, l.sombras ? 1 : 0, l.brilho) });
+  const fila = [];
+  for (let j = 0; j < kParedes; j++) {
+    const w = l.paredes[j] || [LONGE, LONGE, LONGE + 1, LONGE];
+    fila.push(w[0], w[1], w[2], w[3]);
+  }
+  while (fila.length % 3) fila.push(0);
+  for (let j = 0; j < fila.length / 3; j++) u.push({ name: `W${i}_${j}`, value: v3(fila[3 * j], fila[3 * j + 1], fila[3 * j + 2]) });
+}
 
 // luzes: [{ x, y, raio, cor: [r,g,b] (0..1), intensidade, miolo, anim, vel, forca, semente,
 //           cone (meia-abertura, rad), dir: [dx,dy], suave (rad), fonte, sombras, brilho, paredes: [[ax,ay,bx,by], ...] }]
@@ -141,23 +203,16 @@ export function montarUniforms(luzes, amb, ajuste, e) {
   const u = [];
   u.push({ name: "amb", value: v3(amb[0], amb[1], amb[2]) });
   u.push({ name: "ajuste", value: v3(ajuste.ganho, ajuste.pontilhado, 0) });
-  luzes.forEach((l, i) => {
-    const P = `L${i}`;
-    const k = l.intensidade;
-    u.push({ name: P + "p", value: v3(l.x, l.y, l.raio) });
-    u.push({ name: P + "c", value: v3(l.cor[0] * k, l.cor[1] * k, l.cor[2] * k) });
-    u.push({ name: P + "a", value: v3(l.miolo, l.anim, l.vel) });
-    u.push({ name: P + "b", value: v3(l.forca, l.semente, l.cone) });
-    u.push({ name: P + "d", value: v3(l.dir[0], l.dir[1], l.suave) });
-    u.push({ name: P + "s", value: v3(l.fonte, l.sombras ? 1 : 0, l.brilho) });
-    const kParedes = e.paredes[i];
-    const fila = [];
-    for (let j = 0; j < kParedes; j++) {
-      const w = l.paredes[j] || [LONGE, LONGE, LONGE + 1, LONGE];
-      fila.push(w[0], w[1], w[2], w[3]);
-    }
-    while (fila.length % 3) fila.push(0);
-    for (let j = 0; j < fila.length / 3; j++) u.push({ name: `W${i}_${j}`, value: v3(fila[3 * j], fila[3 * j + 1], fila[3 * j + 2]) });
-  });
+  luzes.forEach((l, i) => uniformsDaLuz(u, l, i, e.paredes[i]));
+  return u;
+}
+
+// Os valores do rastro: luzes[0] é a arrastada (na posição fixa, a que o Owlbear conhece), as outras são vizinhas.
+export function uniformsRastro(luzes, ks, amb, ajuste, H) {
+  const u = [];
+  u.push({ name: "amb", value: v3(amb[0], amb[1], amb[2]) });
+  u.push({ name: "ajuste", value: v3(ajuste.ganho, ajuste.pontilhado, 0) });
+  u.push({ name: "Tf", value: v3(luzes[0].x, luzes[0].y, H) });
+  luzes.forEach((l, i) => uniformsDaLuz(u, l, i, ks[i]));
   return u;
 }

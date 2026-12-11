@@ -55,3 +55,5 @@ summary { cursor: pointer; color: var(--fraco); font-size: 12px; }
 pre.diag { white-space: pre-wrap; word-break: break-word; font: 11px/1.4 ui-monospace, Menlo, Consolas, monospace; background: var(--papel); border: 1px solid var(--linha); border-radius: 8px; padding: 8px; margin: 6px 0; max-height: 220px; overflow: auto; }
 .esconde { display: none !important; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.barra { height: 6px; margin: 4px 0 2px; border-radius: 3px; background: var(--papel); border: 1px solid var(--linha); overflow: hidden; }
+.barra > span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #ffe7b0, #ffb27a, #7f95c9, #2a3150); transition: width 0.9s linear; }

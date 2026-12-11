@@ -1,7 +1,7 @@
 // A parte que só faz contas (sem Owlbear): transforma tokens em luzes, desenhos e paredes em segmentos,
 // escolhe as paredes de cada luz e monta o que o efeito precisa. Dá para testar fora do Owlbear.
-import { K_LUZ, K_DF, normalizaLuz, normalizaAmb, hexParaRgb, corAmbiente, clamp, num } from "./nucleo.js?v=1";
-import { ANIM, MAX_LUZES, gerarShader, montarUniforms, chaveEstrutura } from "./shader.js?v=1";
+import { K_LUZ, K_DF, normalizaLuz, normalizaAmb, hexParaRgb, corAmbiente, clamp, num } from "./nucleo.js?v=2";
+import { ANIM, MAX_LUZES, gerarShader, montarUniforms, chaveEstrutura } from "./shader.js?v=2";
 
 const RAD = Math.PI / 180;
 
@@ -208,6 +208,7 @@ export function luzParaShader(item, cfg, dpi) {
     fonte: cfg.suave ? 0.18 * dpi : 0,
     sombras: cfg.sombras,
     brilho: cfg.brilho,
+    travado: Boolean(item.locked),
     paredes: [],
   };
 }
@@ -283,6 +284,16 @@ function segsComMemoria(paredes, dpi) {
   return segs;
 }
 
+// A luz do ambiente que esta tela mostra (o mestre pode ver mais claro) e o ganho das luzes:
+// de dia as luzes quase somem, à noite aparecem inteiras.
+export function ambienteFinal(base, amb, papel, local) {
+  const lumBase = 0.2126 * base[0] + 0.7152 * base[1] + 0.0722 * base[2];
+  const claro = papel === "GM" ? clamp(num(local && local.mestreClaro, 0.25), 0, 0.9) : 0;
+  const ambAlvo = base.map((c) => c + (1 - c) * claro);
+  const ganho = num(amb.ganho, 1) * clamp(1.15 - lumBase, 0.15, 1);
+  return { ambAlvo, ganho, lumBase };
+}
+
 // ---------- A cena inteira ----------
 // entrada: { itens, paredesLocais, metaCena, dpi, papel, local, vista, orcamento, tempoAmb }
 // saída: { ativo, sksl, chave, uniforms, ambAlvo, resumo }
@@ -321,13 +332,11 @@ export function planejaCena(ent) {
   const kParedes = distribuiParedes(luzes, segs, Math.max(60, (ent.orcamento || 220) - 4), ent.memoria);
   const e = { paredes: kParedes, amostras: qualidade === "alta" ? 3 : 1 };
 
-  const base = corAmbiente(amb);
-  const lumBase = 0.2126 * base[0] + 0.7152 * base[1] + 0.0722 * base[2];
-  const claro = mestre ? clamp(num(local.mestreClaro, 0.25), 0, 0.9) : 0;
-  const ambAlvo = base.map((c) => c + (1 - c) * claro);
-  const ganho = amb.ganho * clamp(1.15 - lumBase, 0.15, 1);
+  const base = ent.ambRgb || corAmbiente(amb);
+  const { ambAlvo, ganho, lumBase } = ambienteFinal(base, amb, ent.papel, local);
+  const cicloAtivo = amb.ciclo.estado !== "parado";
 
-  const ativo = local.ligado !== false && (luzes.length > 0 || lumBase < 0.995);
+  const ativo = local.ligado !== false && (luzes.length > 0 || lumBase < 0.995 || cicloAtivo);
   return {
     ativo,
     estrutura: e,
@@ -335,6 +344,9 @@ export function planejaCena(ent) {
     sksl: ativo ? gerarShader(e) : "",
     uniforms: ativo ? montarUniforms(luzes, ambAlvo, { ganho, pontilhado: 1 / 255 }, e) : [],
     ambAlvo,
+    ganho,
+    luzes,
+    cicloAtivo,
     transicao: amb.transicao,
     resumo: {
       luzes: luzes.length,

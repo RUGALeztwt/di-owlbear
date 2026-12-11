@@ -1,8 +1,8 @@
 // O painel da Luz DI: o ambiente da cena (dia, noite, breu...), os ajustes desta tela,
 // a lista de luzes e o diagnóstico. O mestre vê tudo; o jogador vê só os ajustes da própria tela.
-import OBR from "./obr.js?v=1";
-import { K_LUZ, K_AMB, K_ESTADO, PRESETS_AMB, PRESETS_LUZ, normalizaAmb, normalizaLuz, lerLocal, gravaLocal } from "./nucleo.js?v=1";
-import { h, faixa, marca, escolha, aplicaTema, q } from "./comum.js?v=1";
+import OBR from "./obr.js?v=2";
+import { K_LUZ, K_AMB, K_ESTADO, PRESETS_AMB, PRESETS_LUZ, normalizaAmb, normalizaLuz, lerLocal, gravaLocal, ambienteDoCiclo, fracaoCiclo, ancoraPara } from "./nucleo.js?v=2";
+import { h, faixa, marca, escolha, aplicaTema, q } from "./comum.js?v=2";
 
 const raiz = document.getElementById("conteudo");
 let papel = "PLAYER";
@@ -47,8 +47,10 @@ async function carregaCena() {
     amb = normalizaAmb(meta[K_AMB]);
     itens = await OBR.scene.items.getItems((i) => Boolean(i.metadata && i.metadata[K_LUZ]));
     desligas.push(OBR.scene.onMetadataChange((m) => {
+      const antes = JSON.stringify(amb.ciclo);
       amb = normalizaAmb(m[K_AMB]);
       atualizaMarcados();
+      if (JSON.stringify(amb.ciclo) !== antes) desenhaCiclo();
     }));
     desligas.push(OBR.scene.items.onChange((l) => {
       const novos = l.filter((i) => i.metadata && i.metadata[K_LUZ]);
@@ -64,6 +66,14 @@ async function carregaCena() {
 function salvaAmb() {
   clearTimeout(timerAmb);
   timerAmb = setTimeout(() => OBR.scene.setMetadata({ [K_AMB]: amb }), 150);
+}
+function salvaJa() {
+  clearTimeout(timerAmb);
+  OBR.scene.setMetadata({ [K_AMB]: amb });
+}
+// Escolher um ambiente à mão para o ciclo do dia.
+function paraCiclo() {
+  if (amb.ciclo.estado !== "parado") amb.ciclo = Object.assign({}, amb.ciclo, { estado: "parado" });
 }
 
 function corPreview(p) {
@@ -137,6 +147,7 @@ function mostraDiag() {
     `Paredes por luz: ${(r.paredesPorLuz || []).join(", ") || "—"}${r.paredesCortadas ? ` · ${r.paredesCortadas} ficaram de fora (orçamento da placa de vídeo)` : ""}`,
     `Qualidade: ${r.qualidade || "—"} · orçamento: ${e.orcamento} vec3 · shader: ${e.chave || "—"}`,
     `Eventos de itens recebidos: ${e.eventosItens} · atualizações: ${e.aplicacoes} · compilações: ${e.compilacoes}`,
+    `Rastro do arraste: ${e.rastrosAtivos ?? 0} token(s) selecionado(s) com rastro agora · ${e.rastros ?? 0} criado(s) desde que abriu`,
     `Última notícia do motor: há ${idade}s`,
     e.erros && e.erros.length ? "Erros:\n" + e.erros.join("\n") : "Sem erros.",
   ].join("\n");
@@ -156,6 +167,7 @@ function secaoAmbiente() {
           "aria-pressed": String(amb.preset === k),
           onclick: () => {
             amb = normalizaAmb(Object.assign({}, amb, { preset: k, cor: p.cor, nivel: p.nivel }));
+            paraCiclo();
             salvaAmb();
             desenha();
           },
@@ -169,6 +181,7 @@ function secaoAmbiente() {
   cor.addEventListener("input", () => {
     amb.cor = cor.value;
     amb.preset = "personalizado";
+    paraCiclo();
     atualizaMarcados();
     salvaAmb();
   });
@@ -179,6 +192,7 @@ function secaoAmbiente() {
     faixa("Claridade", amb.nivel, 0, 1, 0.01, (v) => q(v * 100, 0) + "%", (v) => {
       amb.nivel = v;
       amb.preset = "personalizado";
+      paraCiclo();
       atualizaMarcados();
       salvaAmb();
     }),
@@ -186,7 +200,8 @@ function secaoAmbiente() {
       amb.transicao = v;
       salvaAmb();
     }),
-    h("p", { class: "nota", text: "Todos na sala veem a mudança, com a transição suave." }),
+    h("p", { class: "nota", text: "Todos na sala veem a mudança, com a transição suave. Escolher um ambiente aqui interrompe o ciclo do dia." }),
+    ...secaoCiclo(),
     h("h2", { text: "Luzes" }),
     faixa("Força das luzes", amb.ganho, 0, 2, 0.05, (v) => q(v * 100, 0) + "%", (v) => {
       amb.ganho = v;
@@ -201,6 +216,127 @@ function secaoAmbiente() {
       salvaAmb();
     }),
   ];
+}
+
+// ---------- Ciclo do dia ----------
+let cicloBox = null;
+let leitura = null;
+let barra = null;
+let inicioEscolhido = null;
+let cicloTimer = null;
+
+function mudaCiclo(novo) {
+  amb = normalizaAmb(Object.assign({}, amb, { ciclo: Object.assign({}, amb.ciclo, novo) }));
+  salvaJa();
+  desenhaCiclo();
+}
+
+function mmss(seg) {
+  const s = Math.max(0, Math.round(seg));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+
+function secaoCiclo() {
+  cicloBox = h("div");
+  desenhaCiclo();
+  clearInterval(cicloTimer);
+  cicloTimer = setInterval(atualizaLeitura, 1000);
+  return [h("h2", { text: "Ciclo do dia" }), cicloBox];
+}
+
+function desenhaCiclo() {
+  if (!cicloBox) return;
+  const c = amb.ciclo;
+  const n = c.fases.length;
+  const chips = h(
+    "div",
+    { class: "grade" },
+    Object.entries(PRESETS_AMB).map(([k, p]) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "chip",
+          "aria-pressed": String(c.fases.includes(k)),
+          title: c.fases.includes(k) ? "Tirar do ciclo" : "Pôr no ciclo",
+          onclick: () => {
+            const tem = c.fases.includes(k);
+            const novas = Object.keys(PRESETS_AMB).filter((f) => (f === k ? !tem : c.fases.includes(f)));
+            if (novas.length < 2) {
+              OBR.notification.show("O ciclo precisa de pelo menos duas fases.", "WARNING");
+              return;
+            }
+            mudaCiclo({ fases: novas });
+          },
+        },
+        h("span", { class: "bola", style: corPreview(p) }),
+        p.nome
+      )
+    )
+  );
+  const duracao = faixa("Um dia dura", c.minutos, 1, 60, 1, (v) => q(v, 0) + " min", (v) => {
+    const extra = amb.ciclo.estado === "rodando" ? { ancora: ancoraPara(fracaoCiclo(amb.ciclo, Date.now()), v, Date.now()) } : {};
+    amb = normalizaAmb(Object.assign({}, amb, { ciclo: Object.assign({}, amb.ciclo, { minutos: v }, extra) }));
+    salvaAmb();
+    atualizaLeitura();
+  });
+  if (!c.fases.includes(inicioEscolhido)) inicioEscolhido = c.fases[0];
+  const inicio = escolha("Começar em", inicioEscolhido, Object.fromEntries(c.fases.map((f) => [f, PRESETS_AMB[f].nome])), (v) => (inicioEscolhido = v));
+  const bt = (texto, f, cheio) => h("button", { type: "button", class: "bt" + (cheio ? " cheio" : ""), text: texto, onclick: f });
+  const proxima = () => {
+    const fr = fracaoCiclo(amb.ciclo, Date.now());
+    const nf = ((Math.floor(fr * n + 1e-9) + 1) % n) / n;
+    if (amb.ciclo.estado === "rodando") mudaCiclo({ ancora: ancoraPara(nf, amb.ciclo.minutos, Date.now()) });
+    else mudaCiclo({ pausa: nf });
+  };
+  const parar = () => {
+    const a = ambienteDoCiclo(amb.ciclo, Date.now());
+    const p = PRESETS_AMB[a.mistura > 0.5 ? a.proxima : a.fase];
+    amb = normalizaAmb(Object.assign({}, amb, { preset: a.mistura > 0.5 ? a.proxima : a.fase, cor: p.cor, nivel: p.nivel, ciclo: Object.assign({}, amb.ciclo, { estado: "parado" }) }));
+    salvaJa();
+    desenha();
+  };
+  let botoes;
+  if (c.estado === "parado") {
+    botoes = [
+      bt("Começar o ciclo", () => mudaCiclo({ estado: "rodando", ancora: ancoraPara(c.fases.indexOf(inicioEscolhido) / n, c.minutos, Date.now()) }), true),
+    ];
+  } else if (c.estado === "rodando") {
+    botoes = [bt("Pausar", () => mudaCiclo({ estado: "pausado", pausa: fracaoCiclo(amb.ciclo, Date.now()) })), bt("Próxima fase", proxima), bt("Parar", parar)];
+  } else {
+    botoes = [bt("Continuar", () => mudaCiclo({ estado: "rodando", ancora: ancoraPara(amb.ciclo.pausa, amb.ciclo.minutos, Date.now()) }), true), bt("Próxima fase", proxima), bt("Parar", parar)];
+  }
+  leitura = h("p", { class: "nota" });
+  barra = h("div", { class: "barra" }, h("span"));
+  cicloBox.replaceChildren(
+    h("p", { class: "nota", text: "O dia passa pelas fases marcadas, nesta ordem, e volta ao começo. Cada fase fica um tempo parada e depois vira a próxima devagar." }),
+    chips,
+    duracao,
+    c.estado === "parado" ? inicio : null,
+    h("div", { class: "fila" }, ...botoes),
+    leitura,
+    barra
+  );
+  atualizaLeitura();
+}
+
+function atualizaLeitura() {
+  if (!leitura || !leitura.isConnected) return;
+  const c = amb.ciclo;
+  const n = c.fases.length;
+  if (c.estado === "parado") {
+    leitura.textContent = `Parado. Um dia inteiro leva ${q(c.minutos, 0)} min; cada fase, cerca de ${q(c.minutos / n, 1)} min.`;
+    barra.firstChild.style.width = "0%";
+    return;
+  }
+  const a = ambienteDoCiclo(c, Date.now());
+  const nomeA = PRESETS_AMB[a.fase].nome;
+  const nomeB = PRESETS_AMB[a.proxima].nome;
+  const k = Math.floor(a.fracao * n + 1e-9);
+  const falta = (((k + 1) / n - a.fracao) * c.minutos * 60);
+  const agora = a.mistura > 0.02 ? `${nomeA} virando ${nomeB}` : nomeA;
+  leitura.textContent = `${c.estado === "pausado" ? "Pausado" : "Agora"}: ${agora} · ${nomeB} em ${mmss(falta)}`;
+  barra.firstChild.style.width = (a.fracao * 100).toFixed(1) + "%";
 }
 
 function secaoTela() {

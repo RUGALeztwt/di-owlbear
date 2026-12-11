@@ -21,6 +21,16 @@ A Luz DI escurece o mapa e acende luzes coloridas que tremulam e param nas pared
 - **Névoa:**
   - Uma luz pode também revelar a névoa, como personagem ou como objeto.
   - Nesse caso a Luz DI configura a luz do Dynamic Fog com o mesmo alcance e formato, então você ajusta num lugar só.
+- **A luz acompanha o token no arraste:**
+  - Enquanto um token com luz está selecionado, dois efeitos presos a ele acompanham o arraste em tempo real. Um apaga a luz onde o token estava, e o outro acende onde ele está agora.
+  - Quando você solta o token, o efeito principal assume de novo e os dois deixam de mexer em qualquer coisa.
+  - Funciona também quando outro jogador arrasta o próprio token.
+  - O rastro acompanha até uns 15 quadrados de arraste. Mais longe que isso, a luz alcança o token quando você solta.
+- **Ciclo do dia:**
+  - O ambiente passa sozinho pelas fases marcadas e volta ao começo. O padrão é dia, nublado, entardecer, noite e noite sem lua.
+  - Cada fase fica um tempo parada e depois vira a próxima devagar.
+  - Um dia inteiro dura 15 minutos, e dá para mudar de 1 a 60 minutos.
+  - Todas as telas da sala veem o mesmo momento do dia.
 - **Tokens que já têm luz do Dynamic Fog** acendem sozinhos, com luz branca quente. Isso pode ser desligado no painel.
 - **Mestre vê mais claro:** só na tela do mestre, para ele conseguir trabalhar no escuro.
 
@@ -41,6 +51,10 @@ O site do Bestiário DI no GitHub já está no ar, e a Luz DI fica na pasta `luz
 - **Acender uma luz:** clique com o botão direito num token e escolha **Acender luz**. Ele vira uma tocha.
 - **Mudar a luz:** clique de novo com o botão direito e escolha **Ajustar luz**. As mudanças aparecem na hora.
 - **Ambiente:** clique no ícone da Luz DI (a lua com a chama) e escolha o ambiente da cena.
+- **Ciclo do dia:**
+  - No painel, em *Ciclo do dia*, marque as fases, escolha quanto dura um dia e clique em **Começar o ciclo**.
+  - Depois dá para **Pausar**, **Continuar**, pular para a **Próxima fase** ou **Parar**.
+  - Escolher um ambiente à mão também interrompe o ciclo.
 - **Paredes:** desenhe com a ferramenta de névoa do Owlbear, como já fazia com o Dynamic Fog.
 
 ## Se algo parecer errado
@@ -51,6 +65,7 @@ O site do Bestiário DI no GitHub já está no ar, e a Luz DI fica na pasta `luz
 - **A luz atravessa uma parede:**
   - Abra *Diagnóstico* no painel.
   - Se aparecer "ficaram de fora", a placa de vídeo chegou no limite de paredes por luz. Diminua o alcance das luzes grandes.
+- **A luz não acompanha o arraste:** confira em *Diagnóstico* se aparece "1 token(s) selecionado(s) com rastro agora" enquanto o token está selecionado. Tokens travados não ganham rastro, porque não podem ser arrastados.
 - **A tela ficou pesada:** em *Só nesta tela*, escolha a qualidade **Sombras duras** ou **Sem sombras**. Cada jogador pode fazer isso na própria tela.
 - **Para pedir ajuda:** no *Diagnóstico*, clique em **Copiar relatório** e mande o texto.
 

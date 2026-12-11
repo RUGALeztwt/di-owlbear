@@ -1,28 +1,35 @@
 // O motor da Luz DI: roda escondido em cada tela da sala (mestre e jogadores).
-// Lê as luzes dos itens, as paredes do Dynamic Fog e o ambiente da cena, e mantém um efeito local
-// (só desta tela) que escurece e ilumina o mapa. Recebe o OBR de fora para dar para testar sem o Owlbear.
-import { ID, K_LUZ, K_AMB, K_EFEITO, K_ESTADO, K_LOCAL, lerLocal, normalizaLuz, PRESETS_LUZ } from "./nucleo.js?v=1";
-import { planejaCena } from "./calculo.js?v=1";
-import { MAX_LUZES } from "./shader.js?v=1";
+// Lê as luzes dos itens, as paredes do Dynamic Fog e o ambiente da cena, e mantém os efeitos locais
+// (só desta tela) que escurecem e iluminam o mapa. Recebe o OBR de fora para dar para testar sem o Owlbear.
+import { ID, K_LUZ, K_AMB, K_EFEITO, K_ESTADO, K_LOCAL, lerLocal, normalizaLuz, normalizaAmb, PRESETS_LUZ, ambienteDoCiclo } from "./nucleo.js?v=2";
+import { planejaCena, ambienteFinal } from "./calculo.js?v=2";
+import { MAX_LUZES, gerarShaderRastro, uniformsRastro } from "./shader.js?v=2";
 
 const Z_TOPO = 9e14; // fica acima de tudo na camada escolhida
+const ARRASTE_MAX = 15; // quadrados: até onde o rastro acompanha um arraste antes de soltar
 const v3 = (a) => ({ x: a[0], y: a[1], z: a[2] });
 
 export function iniciarMotor(OBR, sdk, opcoes = {}) {
   const url = opcoes.url || ((arq) => new URL(arq, location.href).href);
   const armazena = opcoes.armazena || ((k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} });
   const agora = opcoes.agora || (() => performance.now());
-  const S = { memoria: new Map(), itens: [], paredes: [], assinParedes: "", meta: {}, dpi: 150, papel: "PLAYER", local: lerLocal(), vista: null, orcamento: opcoes.orcamento || orcamentoGPU() };
+  const relogio = opcoes.relogio || (() => Date.now()); // hora de verdade, igual em todas as telas (para o ciclo)
+  const S = {
+    memoria: new Map(), itens: [], paredes: [], assinParedes: "", meta: {}, dpi: 150, papel: "PLAYER",
+    local: lerLocal(), vista: null, orcamento: opcoes.orcamento || orcamentoGPU(), selLocal: new Set(), selGrupo: new Set(),
+  };
   let efeito = null; // { id, chave, camada }
+  const rastros = new Map(); // id do token -> { esc, cla, H, chave }
   let plano = null;
-  let ambMostrado = null;
+  let ambMostrado = null; // a luz do ambiente que está na tela agora
+  let ganhoMostrado = 1;
   let ambAlvoAnterior = null;
-  let trans = null; // { de, para, ini, dur }
+  let trans = null; // transição manual: { de, para, gde, gpara, ini, dur }
   let timer = null;
   let ocupado = false;
   let denovo = false;
   let desligas = [];
-  const diag = { eventosItens: 0, aplicacoes: 0, compilacoes: 0, erros: [], iniciado: new Date().toISOString() };
+  const diag = { eventosItens: 0, aplicacoes: 0, compilacoes: 0, rastros: 0, erros: [], iniciado: new Date().toISOString() };
 
   function registraErro(e) {
     const t = String((e && e.message) || e).slice(0, 300);
@@ -41,11 +48,17 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
       chave: efeito ? efeito.chave : "",
       orcamento: S.orcamento,
       resumo: plano ? plano.resumo : null,
+      rastrosAtivos: rastros.size,
       ...diag,
     });
   }
 
-  // ---------- o ciclo: algo mudou → planeja → aplica no efeito ----------
+  function cicloDaCena() {
+    const amb = normalizaAmb(S.meta);
+    return amb.ciclo.estado === "parado" ? null : amb.ciclo;
+  }
+
+  // ---------- o ciclo: algo mudou → planeja → aplica nos efeitos ----------
   function agenda() {
     if (timer) return;
     timer = setTimeout(() => {
@@ -61,21 +74,39 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
     }
     ocupado = true;
     try {
-      plano = planejaCena({ itens: S.itens, paredesLocais: S.paredes, metaCena: S.meta, dpi: S.dpi, papel: S.papel, local: S.local, vista: S.vista, orcamento: S.orcamento, memoria: S.memoria });
+      const ciclo = cicloDaCena();
+      const ambRgb = ciclo ? ambienteDoCiclo(ciclo, relogio()).rgb : null;
+      plano = planejaCena({ itens: S.itens, paredesLocais: S.paredes, metaCena: S.meta, dpi: S.dpi, papel: S.papel, local: S.local, vista: S.vista, orcamento: S.orcamento, memoria: S.memoria, ambRgb });
       diag.aplicacoes++;
       if (!plano.ativo) {
-        await removeEfeito();
+        await removeTudo();
       } else {
-        // O ambiente muda devagar (transição) em vez de pular.
         const alvo = plano.ambAlvo;
-        if (!ambMostrado) ambMostrado = alvo.slice();
-        if (!ambAlvoAnterior || alvo.some((v, i) => Math.abs(v - ambAlvoAnterior[i]) > 1e-4)) {
-          if (ambAlvoAnterior && plano.transicao > 0) trans = { de: ambMostrado.slice(), para: alvo.slice(), ini: agora(), dur: plano.transicao * 1000 };
-          else ambMostrado = alvo.slice();
-          ambAlvoAnterior = alvo.slice();
+        if (!ambMostrado) {
+          ambMostrado = alvo.slice();
+          ganhoMostrado = plano.ganho;
         }
-        await escreveEfeito();
+        const mudou = !ambAlvoAnterior || alvo.some((v, i) => Math.abs(v - ambAlvoAnterior[i]) > 1e-4);
+        if (ciclo) {
+          // No ciclo a mudança já é contínua: mostra direto.
+          trans = null;
+          ambMostrado = alvo.slice();
+          ganhoMostrado = plano.ganho;
+        } else if (mudou) {
+          if (ambAlvoAnterior && plano.transicao > 0) {
+            trans = { de: ambMostrado.slice(), para: alvo.slice(), gde: ganhoMostrado, gpara: plano.ganho, ini: agora(), dur: plano.transicao * 1000 };
+          } else {
+            trans = null;
+            ambMostrado = alvo.slice();
+            ganhoMostrado = plano.ganho;
+          }
+        } else if (!trans) {
+          ganhoMostrado = plano.ganho;
+        }
+        ambAlvoAnterior = alvo.slice();
+        await escreveEfeitos();
         if (trans) tique();
+        if (ciclo && ciclo.estado === "rodando") ligaRelogioCiclo();
       }
     } catch (e) {
       registraErro(e);
@@ -89,14 +120,44 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
     }
   }
 
-  function uniformsComAmb() {
-    return plano.uniforms.map((u) => (u.name === "amb" ? { name: "amb", value: v3(ambMostrado) } : u));
+  function trocaAmbiente(uniforms) {
+    const amb = v3(ambMostrado);
+    return uniforms.map((u) => {
+      if (u.name === "amb") return { name: "amb", value: amb };
+      if (u.name === "ajuste") return { name: "ajuste", value: { x: ganhoMostrado, y: u.value.y, z: u.value.z } };
+      return u;
+    });
   }
 
-  async function escreveEfeito() {
-    const camada = S.local.camada === "MAP" ? "MAP" : "ATTACHMENT";
-    if (efeito && efeito.camada !== camada) await removeEfeito();
-    const uniforms = uniformsComAmb();
+  // As luzes vizinhas que alcançam a área de um arraste (entram na conta do rastro).
+  function vizinhas(i, H) {
+    const l = plano.luzes[i];
+    const lista = [];
+    plano.luzes.forEach((o, j) => {
+      if (j === i) return;
+      const d = Math.hypot(o.x - l.x, o.y - l.y);
+      if (d < o.raio + H) lista.push({ j, d });
+    });
+    lista.sort((a, b) => a.d - b.d);
+    let viz = lista.slice(0, 4).map((x) => x.j);
+    const custo = (js) => 3 + [i, ...js].reduce((t, j) => t + 6 + Math.ceil((plano.estrutura.paredes[j] * 4) / 3), 0);
+    while (viz.length && custo(viz) > S.orcamento) viz = viz.slice(0, -1);
+    return viz;
+  }
+
+  function camadaAtual() {
+    return S.local.camada === "MAP" ? "MAP" : "ATTACHMENT";
+  }
+
+  async function escreveEfeitos() {
+    const camada = camadaAtual();
+    if (efeito && efeito.camada !== camada) await removeTudo();
+    const uniforms = trocaAmbiente(plano.uniforms);
+    const novos = [];
+    const atualiza = new Map(); // id -> função que muda o item
+    let rapido = true;
+
+    // 1) o efeito principal
     if (!efeito) {
       const item = sdk
         .buildEffect()
@@ -112,39 +173,145 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
         .name("Luz DI")
         .metadata({ [K_EFEITO]: true })
         .build();
-      await OBR.scene.local.addItems([item]);
+      novos.push(item);
       efeito = { id: item.id, chave: plano.chave, camada };
       diag.compilacoes++;
-      return;
+    } else {
+      const mudouShader = efeito.chave !== plano.chave;
+      const sksl = plano.sksl;
+      atualiza.set(efeito.id, (d) => {
+        if (mudouShader) d.sksl = sksl;
+        d.uniforms = uniforms;
+      });
+      if (mudouShader) {
+        efeito.chave = plano.chave;
+        rapido = false;
+        diag.compilacoes++;
+      }
     }
-    const mudouShader = efeito.chave !== plano.chave;
-    const sksl = plano.sksl;
-    await OBR.scene.local.updateItems(
-      [efeito.id],
-      (ds) => {
-        for (const d of ds) {
-          if (mudouShader) d.sksl = sksl;
-          d.uniforms = uniforms;
+
+    // 2) o rastro dos tokens com luz que estão selecionados (por mim ou por outro jogador)
+    const sel = new Set([...S.selLocal, ...S.selGrupo]);
+    const querem = new Map();
+    plano.luzes.forEach((l, i) => {
+      if (sel.has(l.id) && !l.travado) querem.set(l.id, i);
+    });
+    const apagar = [];
+    for (const [id, r] of rastros) {
+      if (!querem.has(id)) {
+        apagar.push(r.esc, r.cla);
+        rastros.delete(id);
+      }
+    }
+    const ajuste = { ganho: ganhoMostrado, pontilhado: 1 / 255 };
+    for (const [id, i] of querem) {
+      const l = plano.luzes[i];
+      const H = l.raio + ARRASTE_MAX * S.dpi;
+      const viz = vizinhas(i, H);
+      const ks = [plano.estrutura.paredes[i], ...viz.map((j) => plano.estrutura.paredes[j])];
+      const ls = [l, ...viz.map((j) => plano.luzes[j])];
+      const chave = ks.join(",") + "|" + plano.estrutura.amostras;
+      const u = uniformsRastro(ls, ks, ambMostrado, ajuste, H);
+      let r = rastros.get(id);
+      if (r && Math.abs(r.H - H) > 0.5) {
+        apagar.push(r.esc, r.cla);
+        rastros.delete(id);
+        r = null;
+      }
+      if (!r) {
+        const cria = (modo) =>
+          sdk
+            .buildEffect()
+            .effectType("STANDALONE")
+            .width(4 * H)
+            .height(4 * H)
+            .position({ x: l.x - H, y: l.y - H })
+            .attachedTo(id)
+            .disableAttachmentBehavior(["ROTATION", "SCALE", "COPY"])
+            .sksl(gerarShaderRastro(ks, plano.estrutura.amostras, modo))
+            .uniforms(u)
+            .blendMode(modo === "escurece" ? "HARD_LIGHT" : "COLOR_DODGE")
+            .layer(camada)
+            .zIndex(Z_TOPO + (modo === "escurece" ? 1 : 2))
+            .disableAutoZIndex(true)
+            .locked(true)
+            .disableHit(true)
+            .name("Luz DI · rastro")
+            .metadata({ [K_EFEITO]: true })
+            .build();
+        const esc = cria("escurece");
+        const cla = cria("clareia");
+        novos.push(esc, cla);
+        rastros.set(id, { esc: esc.id, cla: cla.id, H, chave });
+        diag.rastros++;
+      } else {
+        const mudou = r.chave !== chave;
+        const amostras = plano.estrutura.amostras;
+        atualiza.set(r.esc, (d) => {
+          if (mudou) d.sksl = gerarShaderRastro(ks, amostras, "escurece");
+          d.uniforms = u;
+        });
+        atualiza.set(r.cla, (d) => {
+          if (mudou) d.sksl = gerarShaderRastro(ks, amostras, "clareia");
+          d.uniforms = u;
+        });
+        if (mudou) {
+          r.chave = chave;
+          rapido = false;
         }
-      },
-      !mudouShader
-    );
-    if (mudouShader) {
-      efeito.chave = plano.chave;
-      diag.compilacoes++;
+      }
+    }
+
+    if (apagar.length) await OBR.scene.local.deleteItems(apagar);
+    if (novos.length) await OBR.scene.local.addItems(novos);
+    if (atualiza.size) {
+      await OBR.scene.local.updateItems(
+        [...atualiza.keys()],
+        (ds) => {
+          for (const d of ds) {
+            const f = atualiza.get(d.id);
+            if (f) f(d);
+          }
+        },
+        rapido
+      );
     }
   }
 
-  async function removeEfeito() {
-    if (!efeito) return;
-    const id = efeito.id;
+  async function removeTudo() {
+    const ids = [];
+    if (efeito) ids.push(efeito.id);
+    for (const r of rastros.values()) ids.push(r.esc, r.cla);
     efeito = null;
+    rastros.clear();
+    if (!ids.length) return;
     try {
-      await OBR.scene.local.deleteItems([id]);
+      await OBR.scene.local.deleteItems(ids);
     } catch (e) {}
   }
 
-  // Transição do ambiente: atualiza só a luz ambiente, umas 20 vezes por segundo.
+  // Muda só a luz do ambiente em todos os efeitos (transições e ciclo do dia).
+  async function empurraAmbiente() {
+    if (!efeito) return;
+    const ids = [efeito.id];
+    for (const r of rastros.values()) ids.push(r.esc, r.cla);
+    const amb = v3(ambMostrado);
+    const g = ganhoMostrado;
+    await OBR.scene.local.updateItems(
+      ids,
+      (ds) => {
+        for (const d of ds) {
+          for (const u of d.uniforms) {
+            if (u.name === "amb") u.value = amb;
+            else if (u.name === "ajuste") u.value = { x: g, y: u.value.y, z: u.value.z };
+          }
+        }
+      },
+      true
+    );
+  }
+
+  // Transição manual do ambiente: umas 20 vezes por segundo até chegar.
   let tiqueAtivo = false;
   function tique() {
     if (tiqueAtivo) return;
@@ -157,25 +324,40 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
       const t = Math.min(1, (agora() - trans.ini) / trans.dur);
       const e = t * t * (3 - 2 * t);
       ambMostrado = trans.de.map((v, i) => v + (trans.para[i] - v) * e);
+      ganhoMostrado = trans.gde + (trans.gpara - trans.gde) * e;
       if (t >= 1) trans = null;
       try {
-        const amb = v3(ambMostrado);
-        await OBR.scene.local.updateItems(
-          [efeito.id],
-          (ds) => {
-            for (const d of ds) {
-              const u = d.uniforms.find((x) => x.name === "amb");
-              if (u) u.value = amb;
-            }
-          },
-          true
-        );
+        await empurraAmbiente();
       } catch (err) {
         registraErro(err);
       }
       setTimeout(passo, 50);
     };
     passo();
+  }
+
+  // Ciclo do dia: recalcula a luz do ambiente 4 vezes por segundo enquanto ele roda.
+  let relogioCiclo = null;
+  function ligaRelogioCiclo() {
+    if (relogioCiclo) return;
+    relogioCiclo = setInterval(async () => {
+      const ciclo = cicloDaCena();
+      if (!ciclo || ciclo.estado !== "rodando" || !efeito) {
+        clearInterval(relogioCiclo);
+        relogioCiclo = null;
+        return;
+      }
+      try {
+        const amb = normalizaAmb(S.meta);
+        const fin = ambienteFinal(ambienteDoCiclo(ciclo, relogio()).rgb, amb, S.papel, S.local);
+        ambMostrado = fin.ambAlvo;
+        ganhoMostrado = fin.ganho;
+        ambAlvoAnterior = fin.ambAlvo.slice();
+        await empurraAmbiente();
+      } catch (err) {
+        registraErro(err);
+      }
+    }, 250);
   }
 
   // ---------- paredes do Dynamic Fog (itens locais WALL) ----------
@@ -207,6 +389,7 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
       const velhos = locais.filter((i) => i.metadata && i.metadata[K_EFEITO]).map((i) => i.id);
       if (velhos.length) await OBR.scene.local.deleteItems(velhos);
       efeito = null;
+      rastros.clear();
       ambMostrado = null;
       ambAlvoAnterior = null;
       trans = null;
@@ -254,6 +437,7 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
   function desliga() {
     desligaOuvintes();
     efeito = null; // os itens locais somem com a cena
+    rastros.clear();
     S.itens = [];
     S.paredes = [];
     S.assinParedes = "";
@@ -310,13 +494,35 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
     } catch (e) {}
   }
 
+  const mesmo = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
+
   OBR.onReady(async () => {
     try {
       S.papel = await OBR.player.getRole();
+      S.selLocal = new Set((await OBR.player.getSelection()) || []);
     } catch (e) {}
     OBR.player.onChange((p) => {
-      if (p && p.role && p.role !== S.papel) {
+      if (!p) return;
+      let muda = false;
+      if (p.role && p.role !== S.papel) {
         S.papel = p.role;
+        muda = true;
+      }
+      const s = new Set(p.selection || []);
+      if (!mesmo(s, S.selLocal)) {
+        S.selLocal = s;
+        muda = true;
+      }
+      if (muda) agenda();
+    });
+    try {
+      const ps = await OBR.party.getPlayers();
+      S.selGrupo = new Set(ps.flatMap((p) => p.selection || []));
+    } catch (e) {}
+    OBR.party.onChange((ps) => {
+      const s = new Set((ps || []).flatMap((p) => p.selection || []));
+      if (!mesmo(s, S.selGrupo)) {
+        S.selGrupo = s;
         agenda();
       }
     });
@@ -337,7 +543,7 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
     });
   }
 
-  return { agenda, estado: S, diag, aplica, liga, desliga };
+  return { agenda, estado: S, diag, aplica, liga, desliga, rastros };
 }
 
 // Quantos vec3 o efeito pode usar nesta placa de vídeo (guarda folga para o que a própria Skia usa).
