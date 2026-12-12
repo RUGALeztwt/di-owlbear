@@ -1,14 +1,27 @@
 // O motor da Luz DI: roda escondido em cada tela da sala (mestre e jogadores).
 // Lê as luzes dos itens, as paredes do Dynamic Fog e o ambiente da cena, e mantém os efeitos locais
 // (só desta tela) que escurecem e iluminam o mapa. Recebe o OBR de fora para dar para testar sem o Owlbear.
-import { ID, K_LUZ, K_AMB, K_EFEITO, K_ESTADO, K_LOCAL, lerLocal, normalizaLuz, normalizaAmb, PRESETS_LUZ, ambienteDoCiclo } from "./nucleo.js?v=3";
-import { planejaCena, ambienteFinal } from "./calculo.js?v=3";
-import { MAX_LUZES, gerarShaderRastro, uniformsRastro } from "./shader.js?v=3";
+import { ID, K_LUZ, K_AMB, K_EFEITO, K_ESTADO, K_LOCAL, lerLocal, normalizaLuz, normalizaAmb, PRESETS_LUZ, ambienteDoCiclo } from "./nucleo.js?v=4";
+import { planejaCena, ambienteFinal } from "./calculo.js?v=4";
+import { MAX_LUZES, gerarShaderRastro, uniformsRastro } from "./shader.js?v=4";
 
 const Z_TOPO = 9e14; // fica acima de tudo na camada escolhida
 const ARRASTE_MAX = 12; // quadrados: até onde o rastro acompanha um arraste antes de soltar
 const MAX_RASTROS = 3; // tokens com rastro ao mesmo tempo (cada um custa dois efeitos na tela)
+const PRAZO = 4000; // ms: nenhuma chamada ao Owlbear pode segurar o motor mais do que isso
 const v3 = (a) => ({ x: a[0], y: a[1], z: a[2] });
+
+// Se o Owlbear não responder a tempo, desiste dessa chamada em vez de travar o motor para sempre
+// (motor travado = luz presa no lugar antigo e nada mais atualiza).
+function comPrazo(promessa, nome, prazo = PRAZO) {
+  let t;
+  return Promise.race([
+    promessa,
+    new Promise((_, falha) => {
+      t = setTimeout(() => falha(new Error("o Owlbear não respondeu a tempo: " + nome)), prazo);
+    }),
+  ]).finally(() => clearTimeout(t));
+}
 
 export function iniciarMotor(OBR, sdk, opcoes = {}) {
   const url = opcoes.url || ((arq) => new URL(arq, location.href).href);
@@ -28,8 +41,24 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
   let trans = null; // transição manual: { de, para, gde, gpara, ini, dur }
   let timer = null;
   let ocupado = false;
+  let ocupadoDesde = 0;
   let denovo = false;
   let desligas = [];
+  // Fila única de escrita. No SDK, updateItems busca o item, muda uma cópia e manda o array "uniforms"
+  // INTEIRO de volta. Duas escritas ao mesmo tempo = a mais velha pode cair por cima da mais nova e
+  // devolver a luz ao lugar antigo (era o bug da "luz que fica onde o token estava", com o ciclo rodando).
+  // Por isso nada escreve nos efeitos fora desta fila.
+  let fila = Promise.resolve();
+  let naFila = 0;
+  function enfileira(fn) {
+    naFila++;
+    const p = fila.then(fn).finally(() => {
+      naFila--;
+    });
+    fila = p.catch(() => {});
+    return p;
+  }
+  let faxinaPedida = false;
   const diag = { eventosItens: 0, aplicacoes: 0, compilacoes: 0, rastros: 0, erros: [], iniciado: new Date().toISOString() };
 
   function registraErro(e) {
@@ -61,6 +90,11 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
 
   // ---------- o ciclo: algo mudou → planeja → aplica nos efeitos ----------
   function agenda() {
+    // Vigia: se uma volta ficou presa por muito tempo, libera o motor.
+    if (ocupado && agora() - ocupadoDesde > 3 * PRAZO) {
+      ocupado = false;
+      diag.travamentos = (diag.travamentos || 0) + 1;
+    }
     if (timer) return;
     timer = setTimeout(() => {
       timer = null;
@@ -74,14 +108,16 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
       return;
     }
     ocupado = true;
+    ocupadoDesde = agora();
     try {
       const ciclo = cicloDaCena();
       const ambRgb = ciclo ? ambienteDoCiclo(ciclo, relogio()).rgb : null;
-      await atualizaLimites();
-      plano = planejaCena({ itens: S.itens, paredesLocais: S.paredes, metaCena: S.meta, dpi: S.dpi, papel: S.papel, local: S.local, vista: S.vista, orcamento: S.orcamento, memoria: S.memoria, ambRgb, limites: S.limites });
+      if (S.local.limiteMapa) await atualizaLimites();
+      plano = planejaCena({ itens: S.itens, paredesLocais: S.paredes, metaCena: S.meta, dpi: S.dpi, papel: S.papel, local: S.local, vista: S.vista, orcamento: S.orcamento, memoria: S.memoria, ambRgb, limites: S.local.limiteMapa ? S.limites : null });
       diag.aplicacoes++;
+      diag.ultimaVolta = new Date().toLocaleTimeString("pt-BR");
       if (!plano.ativo) {
-        await removeTudo();
+        await enfileira(removeTudo);
       } else {
         const alvo = plano.ambAlvo;
         if (!ambMostrado) {
@@ -106,14 +142,16 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
           ganhoMostrado = plano.ganho;
         }
         ambAlvoAnterior = alvo.slice();
-        await escreveEfeitos();
+        await enfileira(escreveEfeitos);
         if (trans) tique();
         if (ciclo && ciclo.estado === "rodando") ligaRelogioCiclo();
       }
     } catch (e) {
       registraErro(e);
+      faxinaPedida = true;
     } finally {
       ocupado = false;
+      if (faxinaPedida) pedeFaxina();
       publicaEstado();
       if (denovo) {
         denovo = false;
@@ -135,7 +173,7 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
       return;
     }
     try {
-      const b = await OBR.scene.items.getItemBounds(mapas.map((i) => i.id));
+      const b = await comPrazo(OBR.scene.items.getItemBounds(mapas.map((i) => i.id)), "limite do mapa");
       S.limites = b && b.min && b.max ? { min: b.min, max: b.max } : null;
     } catch (e) {
       S.limites = null;
@@ -216,9 +254,11 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
     // 2) o rastro dos tokens com luz que estão selecionados (por mim ou por outro jogador)
     const sel = new Set([...S.selLocal, ...S.selGrupo]);
     const querem = new Map();
-    plano.luzes.forEach((l, i) => {
-      if (sel.has(l.id) && !l.travado && querem.size < MAX_RASTROS) querem.set(l.id, i);
-    });
+    if (S.local.rastro) {
+      plano.luzes.forEach((l, i) => {
+        if (sel.has(l.id) && !l.travado && querem.size < MAX_RASTROS) querem.set(l.id, i);
+      });
+    }
     const apagar = [];
     for (const [id, r] of rastros) {
       if (!querem.has(id)) {
@@ -307,16 +347,26 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
 
     if (apagar.length) {
       try {
-        await OBR.scene.local.deleteItems(apagar); // o Owlbear pode já ter apagado (token removido)
+        await comPrazo(OBR.scene.local.deleteItems(apagar), "apagar rastro"); // o Owlbear pode já ter apagado
       } catch (e) {}
     }
     if (novos.length) {
-      await OBR.scene.local.addItems(novos); // se der erro, nada fica marcado como criado e a próxima volta tenta de novo
-      if (pendente.efeito) efeito = pendente.efeito;
-      for (const [id, r] of pendente.rastros) rastros.set(id, r);
+      try {
+        await comPrazo(OBR.scene.local.addItems(novos), "criar efeito", 15000);
+      } catch (e) {
+        // Pode ter sido criado mesmo assim: a faxina apaga o que sobrar sem dono e a próxima volta cria de novo.
+        faxinaPedida = true;
+        throw e;
+      }
+      if (pendente.efeito) {
+        efeito = pendente.efeito;
+        efeito.criadoEm = agora();
+      }
+      for (const [id, r] of pendente.rastros) rastros.set(id, Object.assign(r, { criadoEm: agora() }));
     }
     if (atualiza.size) {
-      await OBR.scene.local.updateItems(
+      if (!rapido) diag.ultimaCompilacao = new Date().toLocaleTimeString("pt-BR");
+      await comPrazo(OBR.scene.local.updateItems(
         [...atualiza.keys()],
         (ds) => {
           for (const d of ds) {
@@ -325,9 +375,50 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
           }
         },
         rapido
-      );
+      ), "atualizar efeito");
     }
     if ([...rastros.values()].some((r) => r.recriar)) agenda();
+  }
+
+  // Faxina: confere com o Owlbear o que existe de verdade. Apaga efeito sem dono (sobra de um erro,
+  // de uma versão antiga ou de uma criação que demorou) e refaz o que sumiu. Roda pela fila.
+  async function faxina() {
+    if (!desligas.length) return;
+    faxinaPedida = false;
+    const locais = await comPrazo(OBR.scene.local.getItems(), "conferir efeitos");
+    const existe = new Set(locais.map((i) => i.id));
+    const meus = new Set();
+    if (efeito) meus.add(efeito.id);
+    for (const r of rastros.values()) {
+      meus.add(r.esc);
+      meus.add(r.cla);
+    }
+    const sobras = locais.filter((i) => i.metadata && i.metadata[K_EFEITO] && !meus.has(i.id)).map((i) => i.id);
+    if (sobras.length) {
+      diag.sobrasApagadas = (diag.sobrasApagadas || 0) + sobras.length;
+      await comPrazo(OBR.scene.local.deleteItems(sobras), "apagar sobras");
+    }
+    let refaz = false;
+    if (efeito && !existe.has(efeito.id) && agora() - (efeito.criadoEm || 0) > 1500) {
+      efeito = null;
+      refaz = true;
+    }
+    for (const [id, r] of [...rastros]) {
+      if ((!existe.has(r.esc) || !existe.has(r.cla)) && agora() - (r.criadoEm || 0) > 1500) {
+        rastros.delete(id);
+        const resto = [r.esc, r.cla].filter((x) => existe.has(x));
+        if (resto.length) await comPrazo(OBR.scene.local.deleteItems(resto), "apagar rastro incompleto");
+        refaz = true;
+      }
+    }
+    if (refaz) {
+      diag.efeitosRefeitos = (diag.efeitosRefeitos || 0) + 1;
+      agenda();
+    }
+  }
+  function pedeFaxina() {
+    if (!desligas.length) return;
+    enfileira(faxina).catch(registraErro);
   }
 
   async function removeTudo() {
@@ -338,18 +429,18 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
     rastros.clear();
     if (!ids.length) return;
     try {
-      await OBR.scene.local.deleteItems(ids);
+      await comPrazo(OBR.scene.local.deleteItems(ids), "apagar efeitos");
     } catch (e) {}
   }
 
   // Muda só a luz do ambiente em todos os efeitos (transições e ciclo do dia).
   async function empurraAmbiente() {
-    if (!efeito) return;
+    if (!efeito || !ambMostrado) return;
     const ids = [efeito.id];
     for (const r of rastros.values()) ids.push(r.esc, r.cla);
     const amb = v3(ambMostrado);
     const g = ganhoMostrado;
-    await OBR.scene.local.updateItems(
+    await comPrazo(OBR.scene.local.updateItems(
       ids,
       (ds) => {
         for (const d of ds) {
@@ -360,7 +451,7 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
         }
       },
       true
-    );
+    ), "ambiente");
   }
 
   // Transição manual do ambiente: umas 20 vezes por segundo até chegar.
@@ -379,7 +470,7 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
       ganhoMostrado = trans.gde + (trans.gpara - trans.gde) * e;
       if (t >= 1) trans = null;
       try {
-        await empurraAmbiente();
+        await enfileira(empurraAmbiente);
       } catch (err) {
         registraErro(err);
       }
@@ -399,13 +490,14 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
         relogioCiclo = null;
         return;
       }
+      if (naFila || ocupado || timer) return; // tem escrita a caminho: ela já leva o ambiente da hora
       try {
         const amb = normalizaAmb(S.meta);
         const fin = ambienteFinal(ambienteDoCiclo(ciclo, relogio()).rgb, amb, S.papel, S.local);
         ambMostrado = fin.ambAlvo;
         ganhoMostrado = fin.ganho;
         ambAlvoAnterior = fin.ambAlvo.slice();
-        await empurraAmbiente();
+        await enfileira(empurraAmbiente);
       } catch (err) {
         registraErro(err);
       }
@@ -438,10 +530,12 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
     desligaOuvintes();
     try {
       const [itens, locais, meta, dpi] = await Promise.all([OBR.scene.items.getItems(), OBR.scene.local.getItems(), OBR.scene.getMetadata(), OBR.scene.grid.getDpi()]);
-      const velhos = locais.filter((i) => i.metadata && i.metadata[K_EFEITO]).map((i) => i.id);
-      if (velhos.length) await OBR.scene.local.deleteItems(velhos);
-      efeito = null;
-      rastros.clear();
+      await enfileira(async () => {
+        const velhos = locais.filter((i) => i.metadata && i.metadata[K_EFEITO]).map((i) => i.id);
+        if (velhos.length) await comPrazo(OBR.scene.local.deleteItems(velhos), "limpar efeitos antigos");
+        efeito = null;
+        rastros.clear();
+      });
       ambMostrado = null;
       ambAlvoAnterior = null;
       trans = null;
@@ -582,6 +676,9 @@ export function iniciarMotor(OBR, sdk, opcoes = {}) {
     OBR.scene.onReadyChange((pronta) => (pronta ? liga() : desliga()));
     if (await OBR.scene.isReady()) liga();
     setInterval(olhaVista, 2000);
+    setInterval(() => {
+      if (!naFila && !ocupado) pedeFaxina();
+    }, 4000);
     publicaEstado();
   });
 

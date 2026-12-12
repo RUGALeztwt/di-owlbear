@@ -65,13 +65,29 @@ O site do Bestiário DI no GitHub já está no ar, e a Luz DI fica na pasta `luz
 - **A luz atravessa uma parede:**
   - Abra *Diagnóstico* no painel.
   - Se aparecer "ficaram de fora", a placa de vídeo chegou no limite de paredes por luz. Diminua o alcance das luzes grandes.
-- **A luz não acompanha o arraste, ou aparece no lugar errado:**
-  - Em *Diagnóstico*, ligue **Mostrar marcadores do rastro**.
+- **A luz ficou no lugar onde o token estava antes:**
+  - Era o bug corrigido na 1.3: com o ciclo do dia rodando, a atualização do ambiente às vezes escrevia por cima da posição nova da luz.
+  - Se ainda acontecer, abra *Diagnóstico*, clique em **Copiar relatório** e mande o texto.
+- **A luz não acompanha o arraste:**
+  - Na 1.3 isso vem desligado: a luz vai até o token quando você solta.
+  - Para testar o acompanhamento, ligue **Luz acompanha o arraste (experimental)** em *Só nesta tela*.
+  - Se ele desenhar no lugar errado, em *Diagnóstico* ligue **Mostrar marcadores do rastro**.
   - Selecione um token com luz e arraste. O anel vermelho fica onde a luz estava, e o verde tem que acompanhar o token.
   - Mande um print disso junto com o relatório.
   - Tokens travados não ganham rastro, porque não podem ser arrastados. No máximo 3 tokens selecionados têm rastro ao mesmo tempo.
 - **A tela ficou pesada:** em *Só nesta tela*, escolha a qualidade **Sombras duras** ou **Sem sombras**. Cada jogador pode fazer isso na própria tela.
 - **Para pedir ajuda:** no *Diagnóstico*, clique em **Copiar relatório** e mande o texto.
+
+## O que mudou
+
+- **1.3:**
+  - Corrigida a luz que ficava no lugar antigo do token (escritas ao mesmo tempo no efeito, com o ciclo do dia rodando). Agora tudo o que muda o efeito passa por uma fila única.
+  - Faxina a cada 4 segundos: apaga efeitos que sobraram sem dono (de uma versão antiga ou de um erro) e refaz o efeito se ele sumir.
+  - Nenhuma chamada ao Owlbear segura o motor por mais de alguns segundos.
+  - O acompanhamento do arraste e o limite do mapa viraram opções e vêm desligados.
+- **1.2:** o rastro do arraste foi refeito, a noite parou de piscar quando um token é movido e o efeito passou a respeitar a borda do mapa.
+- **1.1:** a luz acompanha o arraste e chegou o ciclo do dia.
+- **1.0:** primeira versão.
 
 ## Como funciona por dentro
 

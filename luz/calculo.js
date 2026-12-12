@@ -1,7 +1,7 @@
 // A parte que só faz contas (sem Owlbear): transforma tokens em luzes, desenhos e paredes em segmentos,
 // escolhe as paredes de cada luz e monta o que o efeito precisa. Dá para testar fora do Owlbear.
-import { K_LUZ, K_DF, normalizaLuz, normalizaAmb, hexParaRgb, corAmbiente, clamp, num } from "./nucleo.js?v=3";
-import { ANIM, MAX_LUZES, gerarShader, montarUniforms, chaveEstrutura } from "./shader.js?v=3";
+import { K_LUZ, K_DF, normalizaLuz, normalizaAmb, hexParaRgb, corAmbiente, clamp, num } from "./nucleo.js?v=4";
+import { ANIM, MAX_LUZES, gerarShader, montarUniforms, chaveEstrutura } from "./shader.js?v=4";
 
 const RAD = Math.PI / 180;
 

@@ -168,12 +168,15 @@ export function luzDynamicFog(cfg, dpi) {
   };
 }
 
+// rastro: a luz acompanha o arraste (experimental, desligado). limiteMapa: efeitos só dentro do retângulo do mapa.
+export const LOCAL_PADRAO = { ligado: true, mestreClaro: 0.25, qualidade: "auto", camada: "ATTACHMENT", rastro: false, limiteMapa: false, depurar: false };
+
 export function lerLocal() {
   try {
     const v = JSON.parse(localStorage.getItem(K_LOCAL) || "{}");
-    return Object.assign({ ligado: true, mestreClaro: 0.25, qualidade: "auto", camada: "ATTACHMENT" }, v);
+    return Object.assign({}, LOCAL_PADRAO, v);
   } catch (e) {
-    return { ligado: true, mestreClaro: 0.25, qualidade: "auto", camada: "ATTACHMENT" };
+    return Object.assign({}, LOCAL_PADRAO);
   }
 }
 export function gravaLocal(v) {

@@ -1,7 +1,7 @@
 // O menu do botão direito: ajusta a luz do(s) token(s) selecionado(s).
-import OBR from "./obr.js?v=3";
-import { K_LUZ, K_DF, PRESETS_LUZ, ANIMACOES, normalizaLuz, luzDynamicFog } from "./nucleo.js?v=3";
-import { h, faixa, marca, escolha, aplicaTema, q } from "./comum.js?v=3";
+import OBR from "./obr.js?v=4";
+import { K_LUZ, K_DF, PRESETS_LUZ, ANIMACOES, normalizaLuz, luzDynamicFog } from "./nucleo.js?v=4";
+import { h, faixa, marca, escolha, aplicaTema, q } from "./comum.js?v=4";
 
 const raiz = document.getElementById("conteudo");
 let ids = [];

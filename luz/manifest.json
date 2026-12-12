@@ -1,6 +1,6 @@
 {
   "name": "Luz DI",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "manifest_version": 1,
   "description": "Iluminação de verdade: escuridão e dia/noite, luzes coloridas que tremulam e respeitam as paredes do Dynamic Fog.",
   "author": "Caio",
@@ -8,10 +8,10 @@
   "action": {
     "title": "Luz DI",
     "icon": "https://rugaleztwt.github.io/di-owlbear/luz/icone.svg",
-    "popover": "https://rugaleztwt.github.io/di-owlbear/luz/index.html",
+    "popover": "https://rugaleztwt.github.io/di-owlbear/luz/index.html?v=4",
     "width": 380,
     "height": 620
   },
-  "background_url": "https://rugaleztwt.github.io/di-owlbear/luz/background.html",
+  "background_url": "https://rugaleztwt.github.io/di-owlbear/luz/background.html?v=4",
   "homepage_url": "https://rugaleztwt.github.io/di-owlbear/luz/"
 }

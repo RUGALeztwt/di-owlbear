@@ -1,8 +1,8 @@
 // O painel da Luz DI: o ambiente da cena (dia, noite, breu...), os ajustes desta tela,
 // a lista de luzes e o diagnóstico. O mestre vê tudo; o jogador vê só os ajustes da própria tela.
-import OBR from "./obr.js?v=3";
-import { K_LUZ, K_AMB, K_ESTADO, PRESETS_AMB, PRESETS_LUZ, normalizaAmb, normalizaLuz, lerLocal, gravaLocal, ambienteDoCiclo, fracaoCiclo, ancoraPara } from "./nucleo.js?v=3";
-import { h, faixa, marca, escolha, aplicaTema, q } from "./comum.js?v=3";
+import OBR from "./obr.js?v=4";
+import { K_LUZ, K_AMB, K_ESTADO, PRESETS_AMB, PRESETS_LUZ, normalizaAmb, normalizaLuz, lerLocal, gravaLocal, ambienteDoCiclo, fracaoCiclo, ancoraPara } from "./nucleo.js?v=4";
+import { h, faixa, marca, escolha, aplicaTema, q } from "./comum.js?v=4";
 
 const raiz = document.getElementById("conteudo");
 let papel = "PLAYER";
@@ -149,7 +149,8 @@ function mostraDiag() {
     `Eventos de itens recebidos: ${e.eventosItens} · atualizações: ${e.aplicacoes} · compilações: ${e.compilacoes}`,
     `Rastro do arraste: ${e.rastrosAtivos ?? 0} token(s) selecionado(s) com rastro agora · ${e.rastros ?? 0} criado(s) desde que abriu${e.rastrosRefeitos ? ` · ${e.rastrosRefeitos} refeito(s) por estarem fora do lugar` : ""}`,
     `Limite do mapa: ${r.mapa ? r.mapa.join(", ") : "nenhum (sem itens na camada de mapa)"}`,
-    `Última notícia do motor: há ${idade}s`,
+    `Última notícia do motor: há ${idade}s · última volta completa: ${e.ultimaVolta || "—"}${e.travamentos ? ` · ${e.travamentos} travamento(s) destravado(s)` : ""}`,
+    `Faxina: ${e.sobrasApagadas || 0} efeito(s) sem dono apagado(s) · efeito refeito ${e.efeitosRefeitos || 0} vez(es)${e.ultimaCompilacao ? ` · último shader novo às ${e.ultimaCompilacao}` : ""}`,
     e.erros && e.erros.length ? "Erros:\n" + e.erros.join("\n") : "Sem erros.",
   ].join("\n");
 }
@@ -354,12 +355,15 @@ function secaoTela() {
       ? faixa("Mestre vê mais claro", local.mestreClaro, 0, 0.8, 0.05, (v) => q(v * 100, 0) + "%", (v) => grava("mestreClaro", v))
       : null,
     escolha("Qualidade", local.qualidade, { auto: "A da cena", alta: "Sombras suaves", media: "Sombras duras", baixa: "Sem sombras" }, (v) => grava("qualidade", v)),
+    marca("Luz acompanha o arraste (experimental)", local.rastro, (v) => grava("rastro", v)),
+    h("p", { class: "nota", text: "Desligado, a luz anda até o token quando você solta, sem efeitos extras. Ligue só para testar." }),
     papel === "GM"
       ? h(
           "details",
           null,
           h("summary", { text: "Avançado" }),
           escolha("Camada", local.camada, { ATTACHMENT: "Acima dos tokens (padrão)", MAP: "Só no mapa" }, (v) => grava("camada", v)),
+          marca("Efeito só dentro do retângulo do mapa", local.limiteMapa, (v) => grava("limiteMapa", v)),
           h("p", { class: "nota", text: "Use “Só no mapa” se o escurecimento aparecer como um véu cinza por cima de tudo em vez de escurecer o mapa." })
         )
       : null,
